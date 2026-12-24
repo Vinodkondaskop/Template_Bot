@@ -37,11 +37,19 @@ const handlers: Record<Channel, Handler> = {
   setMode: (m: unknown) => service.setMode(m === 'chatgpt' ? 'chatgpt' : 'offline'),
   setModel: (slug: unknown) => service.setModel(slug === null ? null : str(slug)),
   signInChatGPT: () => {
-    // Opens the official ChatGPT sign-in (Codex CLI) in a console window; the operator signs in in the browser.
-    const exe = resolveCodex(process.env);
+    // Opens the official ChatGPT sign-in (codex login) in its own console window; it opens the default browser.
+    // The command line is built by hand: cmd.exe does not understand Node's \" quoting, and the npm path holds '@'.
+    // /s strips only the outer quotes, so a path with spaces, '@' or brackets reaches cmd intact; start gives it a visible window.
+    const exe = service.codexExecutable() ?? resolveCodex(process.env);
     if (!exe) return CODEX_MISSING;
-    spawn('cmd.exe', ['/c', 'start', '"ChatGPT sign-in"', 'cmd', '/k', `"${exe}" login`], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-    return 'A sign-in window opened. Finish signing in with ChatGPT in your browser, then press "Check again".';
+    if (/["%^&|<>]/.test(exe)) throw new Error('The Codex path contains characters Windows cannot start safely. Reinstall Codex with: npm install -g @openai/codex');
+    spawn('cmd.exe', ['/d', '/s', '/c', `"start "ChatGPT sign-in" cmd /d /s /k ""${exe}" login""`], { detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true }).unref();
+    return 'A sign-in window opened and your browser will ask you to sign in with ChatGPT. This app notices by itself when you are done.';
+  },
+  chooseCodex: async () => {
+    const picked = await dialog.showOpenDialog(win!, { title: 'Find codex.exe', properties: ['openFile'], filters: [{ name: 'Codex CLI', extensions: ['exe'] }] });
+    if (picked.canceled || !picked.filePaths[0]) return service.status();
+    return service.setCodexPath(picked.filePaths[0]);
   },
   setChikitsaMode: (m: unknown) => service.setChikitsaMode(m === 'website' ? 'website' : 'simulated'),
   addSite: (s: any) => service.addSite({ label: str(s?.label ?? ''), origin: str(s?.origin), environment: (['local-test', 'development', 'staging', 'production'] as const).find((e) => e === s?.environment) ?? 'development', confirmLive: s?.confirmLive === true }),

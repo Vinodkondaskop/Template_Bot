@@ -2,8 +2,8 @@
 export type ProviderRoute = 'codex-cli';
 
 export type SessionStatus =
-  | { state: 'ready'; route: ProviderRoute; cliVersion: string }
-  | { state: 'signed-out' | 'api-key-login' | 'cli-missing' | 'unknown'; detail: string };
+  | { state: 'ready'; route: ProviderRoute; cliVersion: string; executable?: string }
+  | { state: 'signed-out' | 'api-key-login' | 'cli-missing' | 'unknown'; detail: string; executable?: string };
 
 export interface ModelInfo {
   slug: string;

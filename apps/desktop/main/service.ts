@@ -6,6 +6,7 @@
  * (apps/mock-chikitsa) is started on demand for testing that path without a hospital login.
  * ChatGPT is either the offline demo provider or the operator's own ChatGPT sign-in through Codex.
  */
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -50,7 +51,7 @@ const MOCK_ENV = process.env.CHIKITSA_MOCK_AS_PRODUCTION === '1' ? 'production' 
 const MOCK_SITES: SiteConfig[] = MOCK_FACILITIES.map((f) => ({ id: `mock-${f.sub}`, label: `${f.name.replace(' (MOCK)', '')} · mock site`, origin: mockOrigin(f.sub), environment: MOCK_ENV }));
 const isMock = (origin: string) => MOCK_SITES.some((m) => m.origin === origin);
 
-interface Settings { mode: Mode; modelPreference: string | null; chikitsa: ChikitsaMode; sites: SiteConfig[]; remembered: Record<string, string[]> }
+interface Settings { mode: Mode; modelPreference: string | null; chikitsa: ChikitsaMode; sites: SiteConfig[]; remembered: Record<string, string[]>; codexPath?: string | null }
 
 export class AgentService {
   readonly store: JobStore;
@@ -194,7 +195,27 @@ export class AgentService {
 
   #provider(): ChatGPTProvider {
     if (this.#settings.mode === 'offline') return new FakeChatGPTProvider([OPD_BILL_PLAN]);
-    return (this.#codex ??= new CodexCliProvider({ workRoot: path.join(this.#root, 'codex-work') }));
+    return this.#codexProvider();
+  }
+
+  #codexProvider(): CodexCliProvider {
+    const chosen = this.#settings.codexPath;
+    return (this.#codex ??= new CodexCliProvider({ workRoot: path.join(this.#root, 'codex-work'), ...(chosen ? { env: { ...process.env, CHIKITSA_CODEX_PATH: chosen } } : {}) }));
+  }
+
+  /** The codex.exe the Sign in button should start (the signed-in or best installed copy). */
+  codexExecutable(): string | null { return this.#codexProvider().executable; }
+
+  /** For a Codex the app cannot find by itself: the operator points at its codex.exe. It must answer as the official Codex CLI. */
+  async setCodexPath(file: string | null) {
+    if (file !== null) {
+      const version = await new Promise<string>((resolve) => execFile(file, ['--version'], { timeout: 45_000, windowsHide: true }, (_e, out) => resolve(String(out ?? '').trim())));
+      if (!/^codex-cli\s/.test(version)) throw new Error('That file is not the official Codex CLI (codex.exe).');
+    }
+    this.#settings.codexPath = file;
+    this.#codex = null;
+    await this.#saveSettings();
+    return this.status(true);
   }
 
   async status(refresh = false): Promise<AppStatus> {
@@ -202,7 +223,13 @@ export class AgentService {
       const p = this.#provider();
       this.#chatgpt = await p.sessionStatus();
       if (this.#chatgpt.state === 'cli-missing') this.#chatgpt = { ...this.#chatgpt, detail: 'Install Node.js LTS (nodejs.org), then in PowerShell run: npm install -g @openai/codex — then press Check.' };
-      this.#models = this.#chatgpt.state === 'ready' ? await p.listModels().catch(() => null) : null;
+      this.#models = null;
+      if (this.#chatgpt.state === 'ready') {
+        try { this.#models = await p.listModels(); } catch (e) {
+          // Signed in, but planning would fail the same way, so the operator sees it here rather than mid-job.
+          this.#chatgpt = { state: 'unknown', executable: this.#chatgpt.executable, detail: `Signed in, but the ChatGPT model list could not be read (${(e as Error).message}). Check the internet connection, then press "Check".` } as AppStatus['chatgpt'];
+        }
+      }
     }
     return {
       mode: this.#settings.mode,

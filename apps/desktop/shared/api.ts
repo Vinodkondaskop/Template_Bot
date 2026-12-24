@@ -71,6 +71,7 @@ export interface AgentApi {
   setMode(mode: Mode): Promise<Result<AppStatus>>;
   setModel(slug: string | null): Promise<Result<AppStatus>>;
   signInChatGPT(): Promise<Result<string>>;
+  chooseCodex(): Promise<Result<AppStatus>>;
   setChikitsaMode(mode: ChikitsaMode): Promise<Result<AppStatus>>;
   addSite(site: SiteInput): Promise<Result<AppStatus>>;
   removeSite(id: string): Promise<Result<AppStatus>>;
@@ -120,7 +121,7 @@ export interface AgentApi {
 
 /** IPC channel names; the preload exposes exactly these. */
 export const CHANNELS = [
-  'status', 'setMode', 'setModel', 'signInChatGPT', 'setChikitsaMode', 'addSite', 'removeSite', 'connectSite', 'siteStatus', 'signOutSite', 'facilities', 'types', 'templates', 'jobs', 'job', 'createJob', 'pickFile', 'removeAsset',
+  'status', 'setMode', 'setModel', 'signInChatGPT', 'chooseCodex', 'setChikitsaMode', 'addSite', 'removeSite', 'connectSite', 'siteStatus', 'signOutSite', 'facilities', 'types', 'templates', 'jobs', 'job', 'createJob', 'pickFile', 'removeAsset',
   'addFile', 'facilityProfile', 'useChikitsaLogo', 'sampleInfo', 'rememberedConfirmations', 'referencePage', 'redact', 'approveReference', 'setDetails', 'plan', 'confirm', 'buildPreview', 'artifactImage',
   'openArtifact', 'openJobFolder', 'acceptExceptions', 'approval', 'approveAndSave', 'rollback', 'cancel',
 ] as const;

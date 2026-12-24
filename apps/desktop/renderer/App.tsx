@@ -705,6 +705,24 @@ function Settings({ status, onClose, onStatus }: { status: AppStatus; onClose: (
   const act = async (fn: () => Promise<Result<AppStatus>>) => { setBusy(true); setMsg(null); try { onStatus(await call(fn())); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); } };
   const astra = status.models?.filter((m) => /astra/i.test(`${m.displayName} ${m.slug}`)) ?? [];
   const ready = status.chatgpt?.state === 'ready';
+  // After "Sign in", check every 4 s (up to 5 min) so the operator never has to press "Check".
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    if (ready) { setWaiting(false); setMsg('Signed in to ChatGPT.'); return; }
+    let tries = 0;
+    let checking = false;
+    const t = setInterval(async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const r = await agent.status(true);
+        if (r.ok) onStatus(r.value);
+        if ((r.ok && r.value.chatgpt?.state === 'ready') || ++tries >= 75) { clearInterval(t); setWaiting(false); }
+      } finally { checking = false; }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [waiting, ready]);
   return (
     <div className="overlay" onClick={onClose}>
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
@@ -716,9 +734,11 @@ function Settings({ status, onClose, onStatus }: { status: AppStatus; onClose: (
               <div className={`status-line ${ready ? 'good' : 'warn'}`}><i className={`dot ${ready ? 'good' : 'warn'}`} />{ready ? 'Signed in' : status.chatgpt?.state === 'cli-missing' ? 'ChatGPT connector not installed' : 'Not signed in'}</div>
               {status.chatgpt && status.chatgpt.state !== 'ready' && <small className="hint">{status.chatgpt.detail}</small>}
               <div className="grid2">
-                <button className="btn outline" disabled={busy} onClick={async () => { const r = await agent.signInChatGPT(); setMsg(r.ok ? r.value : r.error.message); }}>Sign in</button>
+                <button className="btn outline" disabled={busy || waiting} onClick={async () => { const r = await agent.signInChatGPT(); setMsg(r.ok ? r.value : r.error.message); if (r.ok && !r.value.startsWith('ChatGPT connector')) setWaiting(true); }}>{waiting ? 'Waiting for sign-in…' : 'Sign in'}</button>
                 <button className="btn ghost" disabled={busy} onClick={() => act(() => agent.status(true))}><Icon name="refresh" />Check</button>
               </div>
+              {status.chatgpt?.executable && <small className="hint break">Codex: {status.chatgpt.executable}</small>}
+              {!ready && <button className="link left" disabled={busy} onClick={() => act(() => agent.chooseCodex())}>Codex installed somewhere else? Find codex.exe</button>}
               {status.models && (
                 <Field label="Model">
                   <select value={status.modelPreference ?? ''} onChange={(e) => act(() => agent.setModel(e.target.value || null))}>

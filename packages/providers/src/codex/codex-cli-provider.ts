@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import {
 import { childEnvironment } from './environment.ts';
 import { classifyFailure, parseTurn, SIGN_IN_AGAIN } from './events.ts';
 import { run, type Runner } from './process.ts';
-import { resolveCodex } from './resolve.ts';
+import { codexCandidates, credentialStore, resolveCodex } from './resolve.ts';
 
 /** Features switched off for planning. The model only reads the prompt and images and returns JSON. */
 const DISABLED_FEATURES = [
@@ -17,12 +18,13 @@ const DISABLED_FEATURES = [
   'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'image_generation',
 ];
 
-export function execArguments(o: { model: string; effort?: string | undefined; workspace: string; schemaPath: string; imagePaths: string[] }): string[] {
+export function execArguments(o: { model: string; effort?: string | undefined; workspace: string; schemaPath: string; imagePaths: string[]; credentialStore?: string | null }): string[] {
   return [
     'exec', '--strict-config', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check',
     '--sandbox', 'read-only', '--json', '--color', 'never',
     '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"', '-c', 'approval_policy="never"',
     '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0',
+    ...(o.credentialStore ? ['-c', `cli_auth_credentials_store=${JSON.stringify(o.credentialStore)}`] : []),
     ...(o.effort ? ['-c', `model_reasoning_effort=${JSON.stringify(o.effort)}`] : []),
     ...DISABLED_FEATURES.flatMap((f) => ['--disable', f]),
     '--model', o.model, '--cd', o.workspace, '--output-schema', o.schemaPath,
@@ -31,37 +33,66 @@ export function execArguments(o: { model: string; effort?: string | undefined; w
   ];
 }
 
-export interface CodexOptions { env?: NodeJS.ProcessEnv; runner?: Runner; executable?: string | null; workRoot?: string }
+export interface CodexOptions { env?: NodeJS.ProcessEnv; runner?: Runner; executable?: string | null; workRoot?: string; readConfig?: (p: string) => string | null }
 
 export class CodexCliProvider implements ChatGPTProvider {
+  readonly #source: NodeJS.ProcessEnv;
   readonly #env: NodeJS.ProcessEnv;
   readonly #run: Runner;
-  readonly #exe: string | null;
+  readonly #fixed: string | null | undefined;
+  readonly #readConfig: (p: string) => string | null;
   readonly #workRoot: string;
+  #exe: string | null = null;
   #models: ModelInfo[] | null = null;
 
   constructor(options: CodexOptions = {}) {
     const source = options.env ?? process.env;
+    this.#source = source;
     this.#env = childEnvironment(source);
     this.#run = options.runner ?? run;
-    this.#exe = options.executable === undefined ? resolveCodex(source) : options.executable;
+    this.#fixed = options.executable;
+    this.#readConfig = options.readConfig ?? ((p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } });
     this.#workRoot = options.workRoot ?? path.join(source.LOCALAPPDATA ?? os.tmpdir(), 'VigorusAI', 'ChikitsaTemplateAgent', 'inference');
   }
 
-  async sessionStatus(): Promise<SessionStatus> {
-    if (!this.#exe) return { state: 'cli-missing', detail: 'The official Codex CLI is not installed.' };
-    const opts = { env: this.#env, timeoutMs: 30_000 };
-    const [status, version] = await Promise.all([
-      this.#run(this.#exe, ['login', 'status'], opts), this.#run(this.#exe, ['--version'], opts),
-    ]);
+  /** The codex.exe in use: the signed-in one after a status check, else the best installed one. Looked up fresh, so installing Codex while the app runs is picked up. */
+  get executable(): string | null {
+    if (this.#fixed !== undefined) return this.#fixed;
+    return this.#exe ?? resolveCodex(this.#source);
+  }
+
+  async #statusOf(exe: string): Promise<SessionStatus> {
+    const opts = { env: this.#env, timeoutMs: 45_000 };
+    let status, version;
+    try {
+      [status, version] = await Promise.all([this.#run(exe, ['login', 'status'], opts), this.#run(exe, ['--version'], opts)]);
+    } catch {
+      return { state: 'unknown', executable: exe, detail: 'Codex could not be started. It may be blocked by antivirus or still being installed. Press "Check" again in a minute.' };
+    }
+    if (status.ended === 'timeout') return { state: 'unknown', executable: exe, detail: 'Codex took too long to answer (the first start can be slow while Windows scans it). Press "Check" again.' };
     const text = `${status.stdout}\n${status.stderr}`;
-    if (/^Logged in using ChatGPT\s*$/m.test(text) && status.code === 0) {
-      return { state: 'ready', route: 'codex-cli', cliVersion: version.stdout.trim() };
+    if (/^Logged in using ChatGPT\b/m.test(text) && status.code === 0) {
+      return { state: 'ready', route: 'codex-cli', cliVersion: version.stdout.trim(), executable: exe };
     }
     // The raw text can contain part of a key, so it is never passed on.
-    if (/api key/i.test(text)) return { state: 'api-key-login', detail: 'Codex is signed in with an API key. Sign in with ChatGPT instead.' };
-    if (/not logged in/i.test(text)) return { state: 'signed-out', detail: 'Press "Sign in" and choose "Sign in with ChatGPT" in the browser.' };
-    return { state: 'unknown', detail: 'The Codex sign-in state could not be confirmed.' };
+    if (/api key|access token|bedrock|workload identity/i.test(text)) return { state: 'api-key-login', executable: exe, detail: 'Codex is signed in with an API key or token, not a ChatGPT account. Press "Sign in" and choose "Sign in with ChatGPT".' };
+    if (/not logged in/i.test(text)) return { state: 'signed-out', executable: exe, detail: 'Press "Sign in" and choose "Sign in with ChatGPT" in the browser.' };
+    return { state: 'unknown', executable: exe, detail: `The Codex sign-in state could not be confirmed (Codex exit ${status.code}). Press "Check" again; if it repeats, press "Sign in".` };
+  }
+
+  async sessionStatus(): Promise<SessionStatus> {
+    const candidates = this.#fixed !== undefined ? (this.#fixed ? [this.#fixed] : []) : codexCandidates(this.#source).slice(0, 4);
+    if (!candidates.length) { this.#exe = null; return { state: 'cli-missing', detail: 'The official Codex CLI is not installed.' }; }
+    // Every copy shares one sign-in, but an old or broken copy can misreport it, so the first signed-in copy wins.
+    let first: SessionStatus | null = null;
+    for (const exe of candidates) {
+      const s = await this.#statusOf(exe);
+      if (s.state === 'ready') { if (this.#exe !== exe) this.#models = null; this.#exe = exe; return s; }
+      first ??= s;
+      if (s.state === 'signed-out' || s.state === 'api-key-login') break; // a definite answer: the other copies read the same sign-in
+    }
+    this.#exe = null;
+    return first!;
   }
 
   async #requireChatGPT(): Promise<string> {
@@ -111,7 +142,7 @@ export class CodexCliProvider implements ChatGPTProvider {
         imagePaths.push(target);
       }
       const started = Date.now();
-      const result = await this.#run(exe, execArguments({ model: model.slug, effort: request.effort, workspace, schemaPath, imagePaths }), {
+      const result = await this.#run(exe, execArguments({ model: model.slug, effort: request.effort, workspace, schemaPath, imagePaths, credentialStore: credentialStore(this.#source, this.#readConfig) }), {
         cwd: workspace, env: this.#env, stdin: request.prompt, timeoutMs: request.timeoutMs ?? 180_000, signal: request.signal,
       });
       if (result.ended === 'timeout') throw new ProviderError('TIMEOUT', 'ChatGPT took too long to answer.');

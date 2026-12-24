@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env*
+# Never commit operator/browser state or reference scans
+profiles/
+jobs/
+local/

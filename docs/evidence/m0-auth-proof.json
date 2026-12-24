@@ -1,0 +1,256 @@
+{
+  "test": "A02 ChatGPT subscription inference",
+  "at": "2026-12-23T15:07:29.043Z",
+  "passed": true,
+  "session": {
+    "state": "ready",
+    "route": "codex-cli",
+    "cliVersion": "codex-cli 0.172.0"
+  },
+  "environment": {
+    "os": "Windows_NT 10.0.26200",
+    "arch": "x64",
+    "node": "v26.13.0"
+  },
+  "catalog": [
+    {
+      "slug": "gpt-6.3-astra",
+      "displayName": "GPT-6.3-Astra",
+      "description": "Our most capable and intuitive model.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "gpt-6.2-astra",
+      "displayName": "GPT-6.2-Astra",
+      "description": "Previous generation model for complex coding and professional work.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 2
+    },
+    {
+      "slug": "gpt-6.2-sol",
+      "displayName": "GPT-6.2-Sol",
+      "description": "Fast, go-to model for coding and everyday work.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 3
+    },
+    {
+      "slug": "gpt-6.1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "description": "Efficient model that excels at visual understanding and computer use.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 5
+    },
+    {
+      "slug": "gpt-6.1-sol",
+      "displayName": "GPT-6.1-Sol",
+      "description": "Previous generation model for coding and everyday work.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 6
+    },
+    {
+      "slug": "gpt-6-astra",
+      "displayName": "GPT-6-Astra",
+      "description": "Previous generation model for complex coding and professional work.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 7
+    },
+    {
+      "slug": "gpt-6-sol",
+      "displayName": "GPT-6-Sol",
+      "description": "Legacy model for coding and everyday work.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "priority": 8
+    },
+    {
+      "slug": "gpt-6-luna",
+      "displayName": "GPT-6-Luna",
+      "description": "Fast and affordable model for easier tasks.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "priority": 9
+    },
+    {
+      "slug": "gpt-5.6-luna",
+      "displayName": "GPT-5.6-Luna",
+      "description": "Legacy fast model for simpler tasks.",
+      "images": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "priority": 12
+    }
+  ],
+  "fixture": {
+    "id": "synthetic-opd-bill",
+    "sha256": "d4aa9b724c5180366edac96525cbecd97ae9abe230182d7ee92f5eff861bfc03"
+  },
+  "text": {
+    "route": "codex-cli",
+    "model": "gpt-6-luna",
+    "reason": "Simple task, so a lighter model is enough",
+    "durationMs": 6175,
+    "usage": {
+      "inputTokens": 8947,
+      "outputTokens": 21
+    }
+  },
+  "image": {
+    "route": "codex-cli",
+    "model": "gpt-6.3-astra",
+    "reason": "Highest-ranked model that supports this input",
+    "durationMs": 7705,
+    "usage": {
+      "inputTokens": 10535,
+      "outputTokens": 68
+    }
+  },
+  "checks": [
+    {
+      "check": "text classification",
+      "expected": {
+        "documentType": "invoice",
+        "action": "rename-column"
+      },
+      "actual": {
+        "documentType": "invoice",
+        "action": "rename-column"
+      },
+      "pass": true
+    },
+    {
+      "check": "image orientation",
+      "expected": "landscape",
+      "actual": "landscape",
+      "pass": true
+    },
+    {
+      "check": "image logoCount",
+      "expected": 2,
+      "actual": 2,
+      "pass": true
+    },
+    {
+      "check": "image title",
+      "expected": "OPD Bill",
+      "actual": "OPD Bill",
+      "pass": true
+    },
+    {
+      "check": "image columns",
+      "expected": [
+        "Sr.",
+        "Charge Name",
+        "Qty",
+        "Charges",
+        "Discount",
+        "Total"
+      ],
+      "actual": [
+        "Sr.",
+        "Charge Name",
+        "Qty",
+        "Charges",
+        "Discount",
+        "Total"
+      ],
+      "pass": true
+    },
+    {
+      "check": "image rowCount",
+      "expected": 2,
+      "actual": 2,
+      "pass": true
+    },
+    {
+      "check": "image grossTotal",
+      "expected": 500,
+      "actual": 500,
+      "pass": true
+    },
+    {
+      "check": "image netAmount",
+      "expected": 450,
+      "actual": 450,
+      "pass": true
+    },
+    {
+      "check": "image paidAmount",
+      "expected": 100,
+      "actual": 100,
+      "pass": true
+    },
+    {
+      "check": "image balanceAmount",
+      "expected": 350,
+      "actual": 350,
+      "pass": true
+    }
+  ]
+}

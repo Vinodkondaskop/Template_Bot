@@ -4,7 +4,7 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node"],
     "strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true,
     "erasableSyntaxOnly": true, "verbatimModuleSyntax": true, "allowImportingTsExtensions": true,
-    "noEmit": true, "skipLibCheck": true
+    "noEmit": true, "skipLibCheck": true, "resolveJsonModule": true, "jsx": "react-jsx"
   },
-  "include": ["packages", "scripts", "tests"]
+  "include": ["packages", "scripts", "tests", "apps"]
 }

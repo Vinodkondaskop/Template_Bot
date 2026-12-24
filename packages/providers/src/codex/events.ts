@@ -5,9 +5,11 @@ export interface TurnOutcome { message: string; usage: { inputTokens: number; ou
 /** Items that are plain model output. Anything else means the model acted, and the run is rejected. */
 const PASSIVE_ITEMS = new Set(['agent_message', 'reasoning', 'error']);
 
+export const SIGN_IN_AGAIN = 'Your ChatGPT sign-in has expired. Open Settings, choose "Sign in with ChatGPT", then try again.';
+
 export function classifyFailure(text: string): ProviderErrorCode {
   if (/usage limit|rate limit|quota|too many requests|\b429\b/i.test(text)) return 'QUOTA';
-  if (/not logged in|unauthori[sz]ed|\b401\b|sign in again|log in again|logged out/i.test(text)) return 'NOT_CHATGPT_LOGIN';
+  if (/not logged in|unauthori[sz]ed|\b401\b|sign in again|log in again|logged out|could not be refreshed|refresh token|token.{0,40}(expired|invalid|revoked)/i.test(text)) return 'NOT_CHATGPT_LOGIN';
   if (/model.{0,80}(not supported|not found|not available|does not exist|unavailable)/i.test(text)) return 'MODEL_UNAVAILABLE';
   if (/network|connection|timed? ?out|dns|stream disconnected|error sending request/i.test(text)) return 'NETWORK';
   return 'FAILED';
@@ -33,6 +35,6 @@ export function parseTurn(jsonl: string): TurnOutcome {
     }
   }
   if (usage && message !== null) return { message, usage };
-  if (failure) throw new ProviderError(classifyFailure(failure), `ChatGPT request failed: ${failure.slice(0, 300)}`);
+  if (failure) { const code = classifyFailure(failure); throw new ProviderError(code, code === 'NOT_CHATGPT_LOGIN' ? SIGN_IN_AGAIN : `ChatGPT request failed: ${failure.slice(0, 300)}`); }
   throw new ProviderError('INCOMPLETE', 'ChatGPT stopped before finishing. The partial answer was discarded.');
 }

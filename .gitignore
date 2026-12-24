@@ -7,3 +7,9 @@ coverage/
 profiles/
 jobs/
 local/
+apps/desktop/dist/
+release/
+# Chikitsa's own frontend code (from the private V2-Hospital-Frontend repo) is never pushed:
+# regenerate with `npm run native:sync -- <path-to-V2-Hospital-Frontend>`; the bridge patch is shared privately.
+packages/native/generated/
+integrations/v2-hospital-frontend/*.patch

@@ -1,6 +1,6 @@
 {
   "name": "chikitsa-template-agent",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,16 +10,78 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "m0:auth": "node scripts/m0/auth-proof.ts",
-    "m0:chikitsa": "node scripts/m0/chikitsa-discovery.ts"
+    "m0:chikitsa": "node scripts/m0/chikitsa-discovery.ts",
+    "native:sync": "node scripts/native/sync.ts",
+    "demo": "node scripts/demo/run-job.ts",
+    "app:build": "node scripts/desktop/build.ts",
+    "app": "node scripts/desktop/build.ts --run",
+    "dist": "node scripts/desktop/build.ts && electron-builder --win --x64 --publish never"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.1.2",
+    "vite": "8.4.6",
     "vitest": "5.1.2"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "ajv": "8.20.0",
+    "handlebars": "4.7.10",
+    "pdfjs-dist": "6.5.438",
     "playwright": "1.66.1",
     "sharp": "0.35.6"
+  },
+  "description": "Chikitsa Template Agent: builds native Chikitsa print templates from a hospital sample bill",
+  "author": "Chikitsa",
+  "main": "apps/desktop/dist/main.mjs",
+  "build": {
+    "appId": "io.chikitsa.templateagent",
+    "productName": "Chikitsa Template Agent",
+    "copyright": "Chikitsa",
+    "directories": {
+      "output": "release",
+      "buildResources": "apps/desktop/build-resources"
+    },
+    "files": [
+      "apps/desktop/dist/**/*",
+      "!apps/desktop/dist/**/*.map",
+      "package.json"
+    ],
+    "asar": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "apps/desktop/build-resources/icon.png",
+      "artifactName": "Chikitsa-Template-Agent-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Chikitsa Template Agent",
+      "artifactName": "Chikitsa-Template-Agent-Setup-${version}.${ext}"
+    }
   }
 }

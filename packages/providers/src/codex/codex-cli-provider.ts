@@ -7,7 +7,7 @@ import {
   ProviderError, type ChatGPTProvider, type InferenceRequest, type InferenceResult, type ModelInfo, type SessionStatus,
 } from '../../../contracts/src/provider.ts';
 import { childEnvironment } from './environment.ts';
-import { classifyFailure, parseTurn } from './events.ts';
+import { classifyFailure, parseTurn, SIGN_IN_AGAIN } from './events.ts';
 import { run, type Runner } from './process.ts';
 import { resolveCodex } from './resolve.ts';
 
@@ -60,7 +60,7 @@ export class CodexCliProvider implements ChatGPTProvider {
     }
     // The raw text can contain part of a key, so it is never passed on.
     if (/api key/i.test(text)) return { state: 'api-key-login', detail: 'Codex is signed in with an API key. Sign in with ChatGPT instead.' };
-    if (/not logged in/i.test(text)) return { state: 'signed-out', detail: 'Run "codex login" and choose Sign in with ChatGPT.' };
+    if (/not logged in/i.test(text)) return { state: 'signed-out', detail: 'Press "Sign in" and choose "Sign in with ChatGPT" in the browser.' };
     return { state: 'unknown', detail: 'The Codex sign-in state could not be confirmed.' };
   }
 
@@ -117,7 +117,8 @@ export class CodexCliProvider implements ChatGPTProvider {
       if (result.ended === 'timeout') throw new ProviderError('TIMEOUT', 'ChatGPT took too long to answer.');
       if (result.ended === 'cancelled') throw new ProviderError('CANCELLED', 'The request was cancelled.');
       if (result.code !== 0 && !result.stdout.includes('"turn.')) {
-        throw new ProviderError(classifyFailure(result.stderr), `Codex could not start the request (exit ${result.code}): ${result.stderr.trim().slice(-300)}`);
+        const code = classifyFailure(result.stderr);
+        throw new ProviderError(code, code === 'NOT_CHATGPT_LOGIN' ? SIGN_IN_AGAIN : `Codex could not start the request (exit ${result.code}): ${result.stderr.trim().slice(-300)}`);
       }
       const turn = parseTurn(result.stdout);
       if (result.code !== 0) throw new ProviderError('INCOMPLETE', `Codex exited with code ${result.code}.`);

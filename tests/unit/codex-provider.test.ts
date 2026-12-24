@@ -135,5 +135,5 @@ describe('process runner', () => {
     const abort = new AbortController();
     setTimeout(() => abort.abort(), 300);
     expect((await run(process.execPath, forever, { env, timeoutMs: 10_000, signal: abort.signal })).ended).toBe('cancelled');
-  });
+  }, 30_000); // starts three real processes; slow on Windows when other suites run in parallel
 });

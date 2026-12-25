@@ -36,15 +36,22 @@ const handlers: Record<Channel, Handler> = {
   status: (refresh?: boolean) => service.status(Boolean(refresh)),
   setMode: (m: unknown) => service.setMode(m === 'chatgpt' ? 'chatgpt' : 'offline'),
   setModel: (slug: unknown) => service.setModel(slug === null ? null : str(slug)),
-  signInChatGPT: () => {
+  // Two ways in: "codex" reuses the ChatGPT sign-in Codex CLI already has on this PC (no browser);
+  // "browser" runs the official `codex login`, which opens the default browser (also to switch account).
+  signInChatGPT: async (method: unknown) => {
+    if (method !== 'browser') {
+      const s = await service.existingChatGPTSignIn();
+      if (s.state === 'ready') return { outcome: 'signed-in', message: 'Connected: this app uses the ChatGPT sign-in of Codex CLI on this PC. No browser sign-in needed.' };
+      return { outcome: 'not-found', message: s.state === 'cli-missing' ? CODEX_MISSING : s.detail };
+    }
     // Opens the official ChatGPT sign-in (codex login) in its own console window; it opens the default browser.
     // The command line is built by hand: cmd.exe does not understand Node's \" quoting, and the npm path holds '@'.
     // /s strips only the outer quotes, so a path with spaces, '@' or brackets reaches cmd intact; start gives it a visible window.
     const exe = service.codexExecutable() ?? resolveCodex(process.env);
-    if (!exe) return CODEX_MISSING;
+    if (!exe) return { outcome: 'not-found', message: CODEX_MISSING };
     if (/["%^&|<>]/.test(exe)) throw new Error('The Codex path contains characters Windows cannot start safely. Reinstall Codex with: npm install -g @openai/codex');
     spawn('cmd.exe', ['/d', '/s', '/c', `"start "ChatGPT sign-in" cmd /d /s /k ""${exe}" login""`], { detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true }).unref();
-    return 'A sign-in window opened and your browser will ask you to sign in with ChatGPT. This app notices by itself when you are done.';
+    return { outcome: 'browser-opened', message: 'A sign-in window opened and your browser will ask you to sign in with ChatGPT. This app notices by itself when you are done.' };
   },
   chooseCodex: async () => {
     const picked = await dialog.showOpenDialog(win!, { title: 'Find codex.exe', properties: ['openFile'], filters: [{ name: 'Codex CLI', extensions: ['exe'] }] });

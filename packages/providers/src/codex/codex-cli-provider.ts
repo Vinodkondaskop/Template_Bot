@@ -67,32 +67,33 @@ export class CodexCliProvider implements ChatGPTProvider {
     try {
       [status, version] = await Promise.all([this.#run(exe, ['login', 'status'], opts), this.#run(exe, ['--version'], opts)]);
     } catch {
-      return { state: 'unknown', executable: exe, detail: 'Codex could not be started. It may be blocked by antivirus or still being installed. Press "Check" again in a minute.' };
+      return { state: 'unknown', executable: exe, detail: 'Codex could not be started. It may be blocked by antivirus or still being installed. Press "Check again" in a minute.' };
     }
-    if (status.ended === 'timeout') return { state: 'unknown', executable: exe, detail: 'Codex took too long to answer (the first start can be slow while Windows scans it). Press "Check" again.' };
+    if (status.ended === 'timeout') return { state: 'unknown', executable: exe, detail: 'Codex took too long to answer (the first start can be slow while Windows scans it). Press "Check again".' };
     const text = `${status.stdout}\n${status.stderr}`;
     if (/^Logged in using ChatGPT\b/m.test(text) && status.code === 0) {
       return { state: 'ready', route: 'codex-cli', cliVersion: version.stdout.trim(), executable: exe };
     }
     // The raw text can contain part of a key, so it is never passed on.
-    if (/api key|access token|bedrock|workload identity/i.test(text)) return { state: 'api-key-login', executable: exe, detail: 'Codex is signed in with an API key or token, not a ChatGPT account. Press "Sign in" and choose "Sign in with ChatGPT".' };
-    if (/not logged in/i.test(text)) return { state: 'signed-out', executable: exe, detail: 'Press "Sign in" and choose "Sign in with ChatGPT" in the browser.' };
-    return { state: 'unknown', executable: exe, detail: `The Codex sign-in state could not be confirmed (Codex exit ${status.code}). Press "Check" again; if it repeats, press "Sign in".` };
+    if (/api key|access token|bedrock|workload identity/i.test(text)) return { state: 'api-key-login', executable: exe, detail: 'Codex on this PC is signed in with an OpenAI API key (or a token), not a ChatGPT account. This app only uses a ChatGPT subscription, never an API key. Use "Sign in with browser" and choose "Sign in with ChatGPT"; Codex on this PC will then use the ChatGPT account instead of the key.' };
+    if (/not logged in/i.test(text)) return { state: 'signed-out', executable: exe, detail: 'Codex CLI on this PC has no ChatGPT sign-in yet. Use "Sign in with browser" to sign in once.' };
+    return { state: 'unknown', executable: exe, detail: `The Codex sign-in state could not be confirmed (Codex exit ${status.code}). Press "Check again"; if it repeats, use "Sign in with browser".` };
   }
 
   async sessionStatus(): Promise<SessionStatus> {
     const candidates = this.#fixed !== undefined ? (this.#fixed ? [this.#fixed] : []) : codexCandidates(this.#source).slice(0, 4);
     if (!candidates.length) { this.#exe = null; return { state: 'cli-missing', detail: 'The official Codex CLI is not installed.' }; }
-    // Every copy shares one sign-in, but an old or broken copy can misreport it, so the first signed-in copy wins.
-    let first: SessionStatus | null = null;
+    // Copies normally share one sign-in, but an older copy, or one that reads a different store, can disagree,
+    // so every copy is asked and any copy signed in with ChatGPT is used. Otherwise the most telling answer is shown.
+    const answers: SessionStatus[] = [];
     for (const exe of candidates) {
       const s = await this.#statusOf(exe);
       if (s.state === 'ready') { if (this.#exe !== exe) this.#models = null; this.#exe = exe; return s; }
-      first ??= s;
-      if (s.state === 'signed-out' || s.state === 'api-key-login') break; // a definite answer: the other copies read the same sign-in
+      answers.push(s);
     }
     this.#exe = null;
-    return first!;
+    const rank = ['api-key-login', 'signed-out', 'unknown'];
+    return answers.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state))[0]!;
   }
 
   async #requireChatGPT(): Promise<string> {

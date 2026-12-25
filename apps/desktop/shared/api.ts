@@ -70,7 +70,7 @@ export interface AgentApi {
   status(refresh?: boolean): Promise<Result<AppStatus>>;
   setMode(mode: Mode): Promise<Result<AppStatus>>;
   setModel(slug: string | null): Promise<Result<AppStatus>>;
-  signInChatGPT(): Promise<Result<string>>;
+  signInChatGPT(method: 'codex' | 'browser'): Promise<Result<{ outcome: 'signed-in' | 'browser-opened' | 'not-found'; message: string }>>;
   chooseCodex(): Promise<Result<AppStatus>>;
   setChikitsaMode(mode: ChikitsaMode): Promise<Result<AppStatus>>;
   addSite(site: SiteInput): Promise<Result<AppStatus>>;

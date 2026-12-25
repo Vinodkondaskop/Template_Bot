@@ -5,7 +5,7 @@ export interface TurnOutcome { message: string; usage: { inputTokens: number; ou
 /** Items that are plain model output. Anything else means the model acted, and the run is rejected. */
 const PASSIVE_ITEMS = new Set(['agent_message', 'reasoning', 'error']);
 
-export const SIGN_IN_AGAIN = 'Your ChatGPT sign-in has expired. Open Settings, choose "Sign in with ChatGPT", then try again.';
+export const SIGN_IN_AGAIN = 'Your ChatGPT sign-in has expired. Open Settings, use "Use Codex on this PC" or "Sign in with browser", then try again.';
 
 export function classifyFailure(text: string): ProviderErrorCode {
   if (/usage limit|rate limit|quota|too many requests|\b429\b/i.test(text)) return 'QUOTA';

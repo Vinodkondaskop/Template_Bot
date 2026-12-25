@@ -20,7 +20,7 @@ import { inspectPdf } from '../../../packages/assets/src/pdf.ts';
 import { detectHeaderMm, detectPaper, suggestCovers } from '../../../packages/assets/src/suggest.ts';
 import type { Box } from '../../../packages/assets/src/redact.ts';
 import type { Job } from '../../../packages/contracts/src/job.ts';
-import type { ChatGPTProvider } from '../../../packages/contracts/src/provider.ts';
+import type { ChatGPTProvider, SessionStatus } from '../../../packages/contracts/src/provider.ts';
 import { isTemplateType } from '../../../packages/native/src/index.ts';
 import { JobRunner } from '../../../packages/orchestrator/src/job-runner.ts';
 import { JobStore } from '../../../packages/orchestrator/src/store.ts';
@@ -76,7 +76,13 @@ export class AgentService {
 
   async init() {
     await mkdir(path.join(this.#root, 'simulated-chikitsa'), { recursive: true });
-    try { this.#settings = { ...this.#settings, ...JSON.parse(await readFile(path.join(this.#root, 'settings.json'), 'utf8')) }; } catch { /* defaults */ }
+    let firstRun = false;
+    try { this.#settings = { ...this.#settings, ...JSON.parse(await readFile(path.join(this.#root, 'settings.json'), 'utf8')) }; } catch { firstRun = true; }
+    // First start: when Codex on this PC is already signed in with ChatGPT, use it straight away (no second sign-in).
+    if (firstRun) {
+      const s = await Promise.race([this.#codexProvider().sessionStatus().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 15_000))]);
+      if (s?.state === 'ready') { this.#settings.mode = 'chatgpt'; this.#chatgpt = s; await this.#saveSettings(); }
+    }
     // Local mock sites are always offered; operator-added sites are kept.
     this.#settings.sites = [...MOCK_SITES, ...this.#settings.sites.filter((s) => !isMock(s.origin))];
     for (const f of FACILITIES) await this.#adapter(f.id);
@@ -203,6 +209,19 @@ export class AgentService {
     return (this.#codex ??= new CodexCliProvider({ workRoot: path.join(this.#root, 'codex-work'), ...(chosen ? { env: { ...process.env, CHIKITSA_CODEX_PATH: chosen } } : {}) }));
   }
 
+  /**
+   * Before "Sign in" opens the browser: if Codex on this PC is already signed in with ChatGPT, that sign-in is
+   * used (and ChatGPT mode switched on) and no browser login happens.
+   */
+  async existingChatGPTSignIn(): Promise<SessionStatus> {
+    const s = await this.#codexProvider().sessionStatus();
+    this.#chatgpt = s;
+    if (s.state !== 'ready') return s;
+    if (this.#settings.mode !== 'chatgpt') { this.#settings.mode = 'chatgpt'; await this.#saveSettings(); }
+    await this.status(true);
+    return s;
+  }
+
   /** The codex.exe the Sign in button should start (the signed-in or best installed copy). */
   codexExecutable(): string | null { return this.#codexProvider().executable; }
 
@@ -222,12 +241,12 @@ export class AgentService {
     if (this.#settings.mode === 'chatgpt' && (refresh || !this.#chatgpt)) {
       const p = this.#provider();
       this.#chatgpt = await p.sessionStatus();
-      if (this.#chatgpt.state === 'cli-missing') this.#chatgpt = { ...this.#chatgpt, detail: 'Install Node.js LTS (nodejs.org), then in PowerShell run: npm install -g @openai/codex — then press Check.' };
+      if (this.#chatgpt.state === 'cli-missing') this.#chatgpt = { ...this.#chatgpt, detail: 'Install Node.js LTS (nodejs.org), then in PowerShell run: npm install -g @openai/codex — then press "Check again".' };
       this.#models = null;
       if (this.#chatgpt.state === 'ready') {
         try { this.#models = await p.listModels(); } catch (e) {
           // Signed in, but planning would fail the same way, so the operator sees it here rather than mid-job.
-          this.#chatgpt = { state: 'unknown', executable: this.#chatgpt.executable, detail: `Signed in, but the ChatGPT model list could not be read (${(e as Error).message}). Check the internet connection, then press "Check".` } as AppStatus['chatgpt'];
+          this.#chatgpt = { state: 'unknown', executable: this.#chatgpt.executable, detail: `Signed in, but the ChatGPT model list could not be read (${(e as Error).message}). Check the internet connection, then press "Check again".` } as AppStatus['chatgpt'];
         }
       }
     }

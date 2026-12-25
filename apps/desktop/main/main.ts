@@ -103,6 +103,12 @@ const handlers: Record<Channel, Handler> = {
     return service.redact(str(id), Number(page) || 0, boxes.map((b: any) => ({ x: Number(b.x), y: Number(b.y), w: Number(b.w), h: Number(b.h) })));
   },
   approveReference: (id: unknown, basis: unknown) => service.approveReference(str(id), basis === 'blank-sample' ? 'blank-sample' : 'boxes'),
+  autoDetails: (id: unknown, preset: unknown, orientation: unknown) => {
+    const pr = (['A4', 'A5', 'Letter'] as const).find((x) => x === preset);
+    const or = (['portrait', 'landscape'] as const).find((x) => x === orientation);
+    if (!pr || !or) throw new Error('Choose the paper size.');
+    return service.autoDetails(str(id), { preset: pr, orientation: or });
+  },
   setDetails: (id: unknown, d: any) => service.setDetails(str(id), {
     identity: d?.identity ? { name: str(d.identity.name), lines: (Array.isArray(d.identity.lines) ? d.identity.lines : []).slice(0, 4).map(str) } : null,
     letterhead: d?.letterhead ? { heightMm: Number(d.letterhead.heightMm) || 26, logoUseConfirmed: d.letterhead.logoUseConfirmed === true } : null,

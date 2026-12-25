@@ -98,6 +98,7 @@ export interface AgentApi {
   /** Covers the boxes (null: reopen for covering). */
   redact(id: string, page: number, boxes: Box[] | null): Promise<Result<Job>>;
   approveReference(id: string, basis: 'boxes' | 'blank-sample'): Promise<Result<Job>>;
+  autoDetails(id: string, preset: 'A4' | 'A5' | 'Letter', orientation: 'portrait' | 'landscape'): Promise<Result<Job>>;
   setDetails(id: string, details: {
     identity: { name: string; lines: string[] } | null;
     letterhead: { heightMm: number; logoUseConfirmed: boolean } | null;
@@ -122,7 +123,7 @@ export interface AgentApi {
 /** IPC channel names; the preload exposes exactly these. */
 export const CHANNELS = [
   'status', 'setMode', 'setModel', 'signInChatGPT', 'chooseCodex', 'setChikitsaMode', 'addSite', 'removeSite', 'connectSite', 'siteStatus', 'signOutSite', 'facilities', 'types', 'templates', 'jobs', 'job', 'createJob', 'pickFile', 'removeAsset',
-  'addFile', 'facilityProfile', 'useChikitsaLogo', 'sampleInfo', 'rememberedConfirmations', 'referencePage', 'redact', 'approveReference', 'setDetails', 'plan', 'confirm', 'buildPreview', 'artifactImage',
+  'addFile', 'facilityProfile', 'useChikitsaLogo', 'sampleInfo', 'rememberedConfirmations', 'referencePage', 'redact', 'approveReference', 'autoDetails', 'setDetails', 'plan', 'confirm', 'buildPreview', 'artifactImage',
   'openArtifact', 'openJobFolder', 'acceptExceptions', 'approval', 'approveAndSave', 'rollback', 'cancel',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];

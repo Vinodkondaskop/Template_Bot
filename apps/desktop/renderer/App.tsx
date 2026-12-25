@@ -8,19 +8,16 @@ import { Icon } from './icons.tsx';
 declare global { interface Window { agent: AgentApi } }
 const agent = window.agent;
 
-type Step = 'target' | 'inputs' | 'plan' | 'preview' | 'approve' | 'done';
+type Step = 'target' | 'inputs' | 'preview' | 'done';
 const STEPS: { id: Step; label: string }[] = [
-  { id: 'target', label: 'Template' }, { id: 'inputs', label: 'Sample' }, { id: 'plan', label: 'Plan' },
-  { id: 'preview', label: 'Preview' }, { id: 'approve', label: 'Approve' }, { id: 'done', label: 'Saved' },
+  { id: 'target', label: 'Template' }, { id: 'inputs', label: 'Paper & sample' }, { id: 'preview', label: 'Preview & save' }, { id: 'done', label: 'Done' },
 ];
 const SAVED = ['COMMITTING', 'COMMITTED', 'COMMIT_UNKNOWN', 'VERIFYING', 'VERIFIED', 'VERIFICATION_FAILED', 'ROLLBACK_PENDING', 'ROLLED_BACK'];
 
 /** Furthest step a job has reached. The preview is always shown before approval. */
 function stepOf(j: Job): Step {
   if (SAVED.includes(j.state) || j.state === 'CANCELLED') return 'done';
-  if (j.state === 'AWAITING_APPROVAL') return 'approve';
-  if (j.preview || ['STAGED', 'SNAPSHOTTED', 'PREVIEW_VALIDATED'].includes(j.state)) return 'preview';
-  if (j.plan) return 'plan';
+  if (j.plan || j.preview || ['STAGED', 'SNAPSHOTTED', 'PREVIEW_VALIDATED', 'AWAITING_APPROVAL'].includes(j.state)) return 'preview';
   return 'inputs';
 }
 
@@ -136,9 +133,7 @@ export function App() {
             {busy !== null && <div className="busy"><div className="spin" /><span>{busy}</span></div>}
             {!job && <TargetStep run={run} status={status} />}
             {job && view === 'inputs' && <InputsStep job={job} run={run} offline={status?.mode === 'offline'} />}
-            {job && view === 'plan' && <PlanStep job={job} run={run} />}
-            {job && view === 'preview' && <PreviewStep job={job} run={run} goApprove={() => setView('approve')} />}
-            {job && view === 'approve' && <ApproveStep job={job} run={run} />}
+            {job && view === 'preview' && <PreviewStep job={job} run={run} />}
             {job && view === 'done' && <DoneStep job={job} run={run} onNew={newJob} />}
           </section>
 
@@ -167,8 +162,17 @@ function Panel({ title, meta, children, footer }: { title: string; meta?: ReactN
     </div>
   );
 }
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
-  return <div className="section"><div className="section-head"><h2>{title}</h2>{aside}</div>{children}</div>;
+function Section({ title, aside, children, n, flush, hint }: { title: string; aside?: ReactNode; children: ReactNode; n?: number; flush?: boolean; hint?: string }) {
+  return (
+    <section className={`card${flush ? ' flush' : ''}`}>
+      <header className="card-head">
+        {n !== undefined && <span className="card-n">{n}</span>}
+        <div className="card-title"><h2>{title}</h2>{hint && <small>{hint}</small>}</div>
+        {aside && <div className="card-aside">{aside}</div>}
+      </header>
+      <div className="card-body">{children}</div>
+    </section>
+  );
 }
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;
@@ -184,6 +188,8 @@ const targetMeta = (job: Job) => <><b>{job.target.name}</b><span className="sep"
 
 // ============================================================================ 1. Template
 
+const NEW = '__new__';
+
 function TargetStep({ run, status }: { run: Run; status: AppStatus | null }) {
   const website = status?.chikitsa.mode === 'website';
   const [site, setSite] = useState<SiteStatus | null>(null);
@@ -192,12 +198,9 @@ function TargetStep({ run, status }: { run: Run; status: AppStatus | null }) {
   const [billTypes, setBillTypes] = useState<string[]>([]);
   const [facilityId, setFacilityId] = useState('');
   const [type, setType] = useState('invoice');
-  const [templates, setTemplates] = useState<TemplateRecord[]>([]);
-  const [intent, setIntent] = useState<'update' | 'create'>('update');
+  const [templates, setTemplates] = useState<TemplateRecord[] | null>(null);
   const [templateId, setTemplateId] = useState('');
-  const [billType, setBillType] = useState('GENERAL');
-  const [name, setName] = useState('');
-  const [nameTouched, setNameTouched] = useState(false);
+  const [billType, setBillType] = useState('');
 
   useEffect(() => {
     call(agent.facilities()).then((f) => { setFacilities(f); setFacilityId(f[0]?.id ?? ''); }).catch(() => {});
@@ -215,248 +218,180 @@ function TargetStep({ run, status }: { run: Run; status: AppStatus | null }) {
   }, [website, facilityId]);
   const siteReady = !website || site?.state === 'ready';
   useEffect(() => {
-    if (facilityId && siteReady) call(agent.templates(facilityId, type)).then((t) => { setTemplates(t); setTemplateId(''); }).catch(() => setTemplates([]));
-    else setTemplates([]);
+    setTemplates(null);
+    if (!facilityId || !siteReady) return;
+    call(agent.templates(facilityId, type)).then((t) => {
+      setTemplates(t);
+      // The active template is the usual one to update; with none, a new one.
+      setTemplateId((t.find((x) => x.is_active) ?? t[0])?.id ?? NEW);
+    }).catch(() => { setTemplates([]); setTemplateId(NEW); });
   }, [facilityId, type, siteReady]);
   const connect = async () => { const st = await run('Opening the Chikitsa window', () => agent.connectSite(facilityId)); if (st) setSite(st); };
   const signOut = async () => { const st = await run('Signing out', () => agent.signOutSite(facilityId)); if (st) setSite(st); };
 
   const typeInfo = types.find((t) => t.type === type);
-  useEffect(() => { // suggested name for a new template, until the operator types one
-    if (!nameTouched && typeInfo) setName(`${typeInfo.label.replace(' / Bill', '')}${(type === 'invoice' || type === 'receipt') && billType ? ` – ${billType[0]}${billType.slice(1).toLowerCase()}` : ''}`);
-  }, [typeInfo?.label, billType, type, nameTouched]);
   const billScoped = type === 'invoice' || type === 'receipt';
-  const selected = templates.find((t) => t.id === templateId);
-  const ready = !!facilityId && siteReady && typeInfo?.support !== 'unsupported' && (intent === 'update' ? !!selected : name.trim().length > 0);
+  const isNew = templateId === NEW;
+  const selected = templates?.find((t) => t.id === templateId);
+  const ready = !!facilityId && siteReady && templates !== null && typeInfo?.support !== 'unsupported' && (isNew || !!selected);
   const groups: [string, TypeOption[]][] = [
     ['Available', types.filter((t) => t.support === 'supported')],
     ['Preview only', types.filter((t) => t.support === 'preview')],
     ['Coming later', types.filter((t) => t.support === 'unsupported')],
   ];
+  const newName = () => `${typeInfo?.label.replace(' / Bill', '') ?? 'Template'}${billScoped && billType ? ` – ${billType[0]}${billType.slice(1).toLowerCase()}` : ''}`;
   const start = () => run('Backing up the current template', () => agent.createJob({
-    facilityId, type, intent, templateId: intent === 'update' ? templateId : null,
-    billType: !billScoped ? null : intent === 'update' ? selected?.bill_type ?? null : billType || null,
-    name: intent === 'update' ? selected!.name : name.trim(), instruction: '',
+    facilityId, type, intent: isNew ? 'create' : 'update', templateId: isNew ? null : templateId,
+    billType: !billScoped ? null : isNew ? billType || null : selected?.bill_type ?? null,
+    name: isNew ? newName() : selected!.name, instruction: '',
   }));
 
   return (
     <Panel title="Choose template"
       footer={<><span className="foot-note"><Icon name="shield" size={14} />A backup is taken before any change</span>
-        <button className="btn primary" disabled={!ready} onClick={start}>Continue<Icon name="arrow" /></button></>}>
-      <div className="grid3">
-        <Field label={website ? 'Chikitsa site' : 'Facility'}><select value={facilityId} onChange={(e) => setFacilityId(e.target.value)}>{facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></Field>
-        <Field label="Document">
-          <select value={type} onChange={(e) => setType(e.target.value)}>
-            {groups.filter(([, list]) => list.length).map(([g, list]) => (
-              <optgroup key={g} label={g}>{list.map((t) => <option key={t.type} value={t.type} disabled={t.support === 'unsupported'}>{t.label}</option>)}</optgroup>
-            ))}
-          </select>
-        </Field>
-        <Field label="Action"><Seg value={intent} onChange={setIntent} full options={[{ v: 'update', l: 'Update existing' }, { v: 'create', l: 'Create new' }]} /></Field>
-      </div>
-      {website && (
-        <div className="site-bar">
-          <i className={`dot ${site?.state === 'ready' ? 'good' : site?.state === 'no-bridge' ? 'bad' : 'warn'}`} />
-          <span className="grow">
-            {site?.state === 'ready' ? <>Signed in as <b>{site.user}</b><span className="sep">·</span><b>{site.facility?.name}</b></>
-              : site?.state === 'signed-out' ? 'Sign in in the Chikitsa window (password and MFA)'
-              : site?.state === 'no-bridge' ? site.message : 'Not connected'}
-          </span>
-          {site?.state === 'ready'
-            ? <button className="btn ghost" onClick={signOut}>Sign out</button>
-            : <button className="btn primary" onClick={connect}><Icon name="external" />{!site || site.state === 'closed' ? 'Connect' : 'Show window'}</button>}
+        <button className="btn primary" disabled={!ready} onClick={start}>Next<Icon name="arrow" /></button></>}>
+      <Section n={1} title={website ? 'Chikitsa site' : 'Facility'} hint="The hospital whose template you are setting up">
+        <div className="form">
+        <select aria-label="Facility" value={facilityId} onChange={(e) => setFacilityId(e.target.value)}>{facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
+        {website && (
+          <div className="site-bar">
+            <i className={`dot ${site?.state === 'ready' ? 'good' : site?.state === 'no-bridge' ? 'bad' : 'warn'}`} />
+            <span className="grow">
+              {site?.state === 'ready' ? <>Signed in as <b>{site.user}</b><span className="sep">·</span><b>{site.facility?.name}</b></>
+                : site?.state === 'signed-out' ? 'Sign in in the Chikitsa window (password and MFA)'
+                : site?.state === 'no-bridge' ? site.message : 'Not connected'}
+            </span>
+            {site?.state === 'ready'
+              ? <button className="btn ghost" onClick={signOut}>Sign out</button>
+              : <button className="btn primary" onClick={connect}><Icon name="external" />{!site || site.state === 'closed' ? 'Connect' : 'Show window'}</button>}
+          </div>
+        )}
         </div>
-      )}
-      {typeInfo?.support === 'preview' && <div className="alert info"><Icon name="alert" /><span>{typeInfo.label}: plan and preview only. Saving is enabled after acceptance.</span></div>}
-
-      {intent === 'update' ? (
-        <div className="list">
-          <div className="list-head"><span>Template</span><span>{billScoped ? 'Used for' : 'Type'}</span><span>Status</span></div>
-          {templates.length === 0 && <div className="empty">{siteReady ? 'No templates of this type' : 'Connect to Chikitsa to see its templates'}</div>}
-          {templates.map((t) => (
-            <button key={t.id} className={`list-row ${templateId === t.id ? 'on' : ''}`} onClick={() => setTemplateId(t.id)}>
-              <span className="name"><i className="radio" />{t.name}</span>
-              <span className="muted">{billScoped ? t.bill_type ?? 'Any bill' : typeInfo?.label}</span>
-              <span><Badge t={t.is_active ? 'good' : 'muted'}>{t.is_active ? 'Active' : 'Inactive'}</Badge></span>
-            </button>
-          ))}
-        </div>
-      ) : (
+      </Section>
+      <Section n={2} title="Template" hint="The document and the Chikitsa template to change">
+        <div className="form">
         <div className="grid2">
-          <Field label="Template name"><input value={name} maxLength={120} placeholder={typeInfo?.label ?? 'Template name'} onChange={(e) => { setNameTouched(true); setName(e.target.value); }} /></Field>
-          {billScoped && (
-            <Field label="Used for">
-              <select value={billType} onChange={(e) => setBillType(e.target.value)}><option value="">Any bill</option>{billTypes.map((b) => <option key={b} value={b}>{b}</option>)}</select>
-            </Field>
-          )}
+          <Field label="Document">
+            <select value={type} onChange={(e) => setType(e.target.value)}>
+              {groups.filter(([, list]) => list.length).map(([g, list]) => (
+                <optgroup key={g} label={g}>{list.map((t) => <option key={t.type} value={t.type} disabled={t.support === 'unsupported'}>{t.label}</option>)}</optgroup>
+              ))}
+            </select>
+          </Field>
+          <Field label="Template">
+            <select value={templateId} disabled={templates === null} onChange={(e) => setTemplateId(e.target.value)}>
+              {templates === null && <option value="">{siteReady ? 'Loading…' : 'Connect to Chikitsa first'}</option>}
+              {(templates ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.is_active ? ' · Active' : ''}{billScoped && t.bill_type ? ` · ${t.bill_type}` : ''}</option>)}
+              {templates !== null && <option value={NEW}>+ New template</option>}
+            </select>
+          </Field>
         </div>
-      )}
+        {isNew && billScoped && (
+          <Field label="Used for">
+            <select value={billType} onChange={(e) => setBillType(e.target.value)}><option value="">Any bill</option>{billTypes.map((b) => <option key={b} value={b}>{b}</option>)}</select>
+          </Field>
+        )}
+        {typeInfo?.support === 'preview' && <div className="alert info"><Icon name="alert" /><span>{typeInfo.label}: plan and preview only. Saving is enabled after acceptance.</span></div>}
+        </div>
+      </Section>
     </Panel>
   );
 }
 
-// ============================================================================ 2. Sample
+// ============================================================================ 2. Paper & sample
 
 const PAPERS = [
-  { v: '', l: 'Auto (from sample)' }, { v: 'A4|portrait', l: 'A4 · Portrait' }, { v: 'A4|landscape', l: 'A4 · Landscape' },
-  { v: 'A5|portrait', l: 'A5 · Portrait' }, { v: 'A5|landscape', l: 'A5 · Landscape' }, { v: 'Letter|portrait', l: 'Letter · Portrait' },
-];
+  { v: 'A4|portrait', l: 'A4 Portrait' }, { v: 'A4|landscape', l: 'A4 Landscape' },
+  { v: 'A5|portrait', l: 'A5 Portrait' }, { v: 'A5|landscape', l: 'A5 Landscape' }, { v: 'Letter|portrait', l: 'Letter' },
+] as const;
 
 function InputsStep({ job, run, offline }: { job: Job; run: Run; offline: boolean }) {
   const ref = job.assets.find((a) => a.role === 'reference');
-  const [header, setHeader] = useState<'letterhead' | 'sample' | 'native'>(job.confirmed.letterhead === null ? 'native' : job.confirmed.headerFromSample ? 'sample' : 'letterhead');
-  const [profile, setProfile] = useState<FacilityDetails | null>(null);
-  const [detected, setDetected] = useState<string | null>(null);
-  const autoLogo = useRef(false);
-  const [hName, setHName] = useState(job.identity?.name ?? '');
-  const [lines, setLines] = useState((job.identity?.lines ?? []).join('\n'));
-  const [height, setHeight] = useState(job.confirmed.letterhead?.heightMm ?? 26);
-  const [logoOk, setLogoOk] = useState(job.letterhead?.logoUseConfirmed ?? false);
   const [paper, setPaper] = useState(job.confirmed.paper ? `${job.confirmed.paper.preset}|${job.confirmed.paper.orientation}` : '');
-  const [notes, setNotes] = useState(job.instruction);
-  const logos = job.assets.filter((a) => a.role.startsWith('logo'));
-  const refOk = !ref || !!job.reference?.approval;
-  const lh = header === 'letterhead';
-  const lhOk = header === 'sample' ? !!job.reference?.approval : !lh || (hName.trim().length > 0 && (logos.length === 0 || logoOk));
+  const [detected, setDetected] = useState<string | null>(null);
+  const approved = !!job.reference?.approval;
 
-  // Facility details come from Chikitsa: pre-fill once (always editable), and use the facility logo.
-  useEffect(() => {
-    let stop = false;
-    call(agent.facilityProfile(job.id)).then((p) => {
-      if (stop) return;
-      setProfile(p);
-      if (!job.identity?.name) { setHName(p.name); setLines(p.lines.join('\n')); }
-      if (!autoLogo.current && p.logo && !job.assets.some((a) => a.role.startsWith('logo')) && job.confirmed.letterhead !== null && !job.identity?.name) {
-        autoLogo.current = true;
-        void run('Adding the logo from Chikitsa', () => agent.useChikitsaLogo(job.id, 'facility', 'logo-left'));
-      }
-    }).catch(() => {});
-    return () => { stop = true; };
-  }, [job.id]);
-  // Paper read from the sample.
+  // Paper read from the sample: pre-selected when the operator has not picked one.
   useEffect(() => {
     if (!ref) { setDetected(null); return; }
     call(agent.sampleInfo(job.id, 0)).then((i) => {
       const v = i.paper ? `${i.paper.preset}|${i.paper.orientation}` : null;
       setDetected(v);
-      if (v && !job.confirmed.paper) setPaper((cur) => cur || v);
-      if (i.headerMm && !job.confirmed.letterhead) setHeight(i.headerMm);
+      if (v) setPaper((cur) => cur || v);
     }).catch(() => {});
   }, [job.id, ref?.id]);
-  const resetToChikitsa = () => { if (profile) { setHName(profile.name); setLines(profile.lines.join('\n')); } };
-  const drop = (role: 'reference' | 'logo-left' | 'logo-right') => ({
+  const drop = {
     onDragOver: (e: React.DragEvent) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
     onDragLeave: (e: React.DragEvent) => e.currentTarget.classList.remove('over'),
     onDrop: (e: React.DragEvent) => {
       e.preventDefault(); e.currentTarget.classList.remove('over');
       const f = e.dataTransfer.files[0];
       const p = f ? agent.pathForFile(f) : '';
-      if (p) void run('Reading file', () => agent.addFile(job.id, role, p));
+      if (p) void run('Reading file', () => agent.addFile(job.id, 'reference', p));
     },
-  });
+  };
 
-  const plan = async () => {
-    const [preset, orientation] = paper ? paper.split('|') : [];
-    const saved = await run('Saving', () => agent.setDetails(job.id, {
-      instruction: notes,
-      identity: lh || header === 'sample' ? { name: hName.trim(), lines: lines.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4) } : null,
-      letterhead: lh || header === 'sample' ? { heightMm: height, logoUseConfirmed: header === 'sample' ? true : logoOk } : null,
-      headerFromSample: header === 'sample',
-      paper: preset ? { preset, orientation: orientation! } : null,
-    }));
-    if (!saved) return;
+  // One click: header from Chikitsa, then ChatGPT plans, then the test prints (all automatic).
+  const go = async () => {
+    const [preset, orientation] = paper.split('|') as ['A4' | 'A5' | 'Letter', 'portrait' | 'landscape'];
+    if (!await run('Taking the header from Chikitsa', () => agent.autoDetails(job.id, preset, orientation))) return;
     const planned = await run(offline ? 'Creating plan' : 'ChatGPT is reading the sample (1–3 min)', () => agent.plan(job.id));
-    // Nothing to confirm: go straight on to the preview.
-    if (planned?.state === 'PLAN_VALIDATED') await run(offline ? 'Building template · printing 3 test bills' : 'Printing test bills · ChatGPT checks the match (2–6 min)', () => agent.buildPreview(job.id));
+    if (planned?.state === 'PLAN_VALIDATED') await run(offline ? 'Printing test bills' : 'Printing test bills · ChatGPT checks the match (2–6 min)', () => agent.buildPreview(job.id));
   };
 
   return (
-    <Panel title="Sample & details" meta={targetMeta(job)}
+    <Panel title="Paper & sample" meta={targetMeta(job)}
       footer={<>
-        <button className="btn ghost" onClick={() => run('Cancelling', () => agent.cancel(job.id))}>Cancel job</button>
+        <button className="btn ghost" onClick={() => run('Cancelling', () => agent.cancel(job.id))}>Cancel</button>
         <span className="grow" />
-        {!refOk && <span className="foot-warn">Approve the sample first</span>}
-        {refOk && !lhOk && <span className="foot-warn">{hName.trim() ? 'Approve the logos' : 'Enter the hospital name'}</span>}
-        <button className="btn primary" disabled={!refOk || !lhOk} onClick={plan}><Icon name="sparkle" />{job.plan ? 'Plan again' : 'Create plan'}</button>
+        {!paper && <span className="foot-warn">Choose the paper</span>}
+        {paper && !approved && <span className="foot-warn">{ref ? 'Check the covered sample' : 'Upload the sample'}</span>}
+        <button className="btn primary" disabled={!paper || !approved} onClick={go}><Icon name="sparkle" />Create template</button>
       </>}>
-      <div className="split">
-        <Section title="Sample bill" aside={ref && <button className="link" onClick={() => run('Removing', () => agent.removeAsset(job.id, 'reference'))}>Replace</button>}>
-          {!ref
-            ? <button className="dropzone" {...drop('reference')} onClick={() => run('Reading file', () => agent.pickFile(job.id, 'reference'))}><Icon name="upload" size={22} /><b>Upload sample</b><span>Drop a PDF or image here, or click</span></button>
-            : <Redactor job={job} run={run} />}
-          {offline && <p className="note"><Icon name="alert" size={14} />Offline demo uses a fixed sample plan</p>}
-        </Section>
-
-        <div className="stack">
-          <Section title="Header" aside={lh && profile && (hName !== profile.name || lines !== profile.lines.join('\n')) && <button className="link" onClick={resetToChikitsa}>Reset to Chikitsa</button>}>
-            <Seg value={header} onChange={setHeader} full options={[
-              { v: 'letterhead', l: 'Letterhead' },
-              ...(ref ? [{ v: 'sample' as const, l: 'Copy from sample' }] : []),
-              { v: 'native', l: 'Chikitsa header' },
-            ]} />
-            {header === 'sample' && <>
-              <p className="note"><Icon name="check" size={14} />The sample's header is copied exactly{job.reference?.approval ? '' : ' (approve the sample first)'}</p>
-              <Field label="Header height (mm)"><input type="number" min={10} max={90} value={height} onChange={(e) => setHeight(Number(e.target.value))} /></Field>
-            </>}
-            {header === 'native' && <p className="note"><Icon name="check" size={14} />Chikitsa prints the facility name, logo and address</p>}
-            {lh && (
-              <div className="form">
-                {profile && <p className="note"><Icon name="check" size={14} />Filled from Chikitsa · edit if the bill shows something else</p>}
-                <Field label="Hospital name"><input value={hName} maxLength={80} placeholder="Sunrise Hospital" onChange={(e) => setHName(e.target.value)} /></Field>
-                <Field label="Address & phone"><textarea rows={3} value={lines} onChange={(e) => setLines(e.target.value)} placeholder={'Address line\nPhone · Email'} /></Field>
-                <div className="grid2">
-                  {(['logo-left', 'logo-right'] as const).map((role) => {
-                    const a = job.assets.find((x) => x.role === role);
-                    return (
-                      <Field key={role} label={role === 'logo-left' ? 'Left logo' : 'Right logo'}>
-                        {a ? <div className="file-pill"><Icon name="file" size={14} /><span title={a.originalName}>{a.originalName}</span><button type="button" className="icon-btn sm" aria-label="Remove" onClick={(e) => { e.preventDefault(); run('Removing', () => agent.removeAsset(job.id, role)); }}><Icon name="x" size={14} /></button></div>
-                          : <>
-                            <button type="button" className="btn outline full" {...drop(role)} onClick={(e) => { e.preventDefault(); run('Reading logo', () => agent.pickFile(job.id, role)); }}><Icon name="upload" />Upload</button>
-                            {role === 'logo-left' && profile?.logo && <button type="button" className="link left" onClick={(e) => { e.preventDefault(); run('Adding logo', () => agent.useChikitsaLogo(job.id, 'facility', role)); }}>Use Chikitsa logo</button>}
-                            {role === 'logo-right' && profile?.accreditations[0] && <button type="button" className="link left" onClick={(e) => { e.preventDefault(); run('Adding logo', () => agent.useChikitsaLogo(job.id, profile.accreditations[0]!.index, role)); }}>Use {profile.accreditations[0].name} logo</button>}
-                          </>}
-                      </Field>
-                    );
-                  })}
-                </div>
-                <Field label="Header height (mm)"><input type="number" min={10} max={80} value={height} onChange={(e) => setHeight(Number(e.target.value))} /></Field>
-                {logos.length > 0 && <Check checked={logoOk} onChange={setLogoOk}>Logos approved for printing</Check>}
-              </div>
-            )}
-          </Section>
-          <Section title="Paper">
-            <select value={paper} onChange={(e) => setPaper(e.target.value)}>{PAPERS.map((p) => <option key={p.v} value={p.v}>{p.l}{p.v && p.v === detected ? ' — detected' : ''}</option>)}</select>
-          </Section>
-          <Section title="Notes">
-            <textarea rows={3} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
-          </Section>
+      <Section n={1} title="Paper size" hint="The paper the hospital prints this document on">
+        <div className="paper-grid" role="radiogroup" aria-label="Paper size">
+          {PAPERS.map((p) => {
+            const [size, orient] = p.v.split('|');
+            return (
+              <button key={p.v} type="button" role="radio" aria-checked={paper === p.v} className={`paper${paper === p.v ? ' on' : ''}`} onClick={() => setPaper(p.v)}>
+                <span className={`paper-shape ${orient}`}><span>{size}</span></span>
+                <span className="paper-label">{orient === 'landscape' ? 'Landscape' : 'Portrait'}</span>
+                {p.v === detected && <span className="paper-detected">Detected</span>}
+              </button>
+            );
+          })}
         </div>
-      </div>
+      </Section>
+      <Section n={2} flush title="Hospital's sample" hint="A PDF or photo of the bill the hospital wants copied"
+        aside={ref && <button className="btn outline sm" onClick={() => run('Removing', () => agent.removeAsset(job.id, 'reference'))}>Replace file</button>}>
+        {!ref
+          ? <div className="card-pad"><button className="dropzone" {...drop} onClick={() => run('Reading file', () => agent.pickFile(job.id, 'reference'))}><span className="drop-icon"><Icon name="upload" size={22} /></span><b>Upload the sample</b><span>Drag a PDF or image here, or click to choose</span></button></div>
+          : <Redactor job={job} run={run} />}
+      </Section>
+      <div className="info-row"><Icon name="check" size={16} /><span>Hospital name, address and logos are taken from Chikitsa automatically.{offline ? ' Offline demo uses a fixed sample plan.' : ''}</span></div>
     </Panel>
   );
 }
 
+/** Patient details are covered automatically (text PDFs); the operator checks and can drag to cover more. */
 function Redactor({ job, run }: { job: Job; run: Run }) {
   const ref = job.assets.find((a) => a.role === 'reference')!;
   const [page, setPage] = useState(job.reference?.page ?? 0);
   const [img, setImg] = useState<string | null>(null);
   const [boxes, setBoxes] = useState<{ x: number; y: number; w: number; h: number }[]>([]);
   const [drag, setDrag] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  const [sure, setSure] = useState(false);
-  const [suggested, setSuggested] = useState(0);
   const area = useRef<HTMLDivElement>(null);
   const sanitized = job.reference?.sanitized;
   const approved = !!job.reference?.approval;
-  const editing = !sanitized;
+  const editing = !approved;
 
   useEffect(() => {
-    const p = sanitized && job.reference?.page === page ? agent.artifactImage(job.id, 'reference') : agent.referencePage(job.id, page);
+    const p = sanitized && job.reference?.page === page && approved ? agent.artifactImage(job.id, 'reference') : agent.referencePage(job.id, page);
     call(p).then(setImg).catch(() => setImg(null));
-  }, [job.id, page, sanitized?.sha256]);
-  // Pre-draw covers over values next to patient labels (text PDFs); the operator reviews them.
+  }, [job.id, page, sanitized?.sha256, approved]);
   useEffect(() => {
     if (!editing) return;
-    call(agent.sampleInfo(job.id, page)).then((i) => { setBoxes(i.covers); setSuggested(i.covers.length); }).catch(() => {});
+    call(agent.sampleInfo(job.id, page)).then((i) => setBoxes(i.covers)).catch(() => {});
   }, [job.id, page, editing]);
 
   const pos = (e: React.PointerEvent) => {
@@ -464,6 +399,11 @@ function Redactor({ job, run }: { job: Job; run: Run }) {
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
   };
   const norm = (d: { x: number; y: number; w: number; h: number }) => ({ x: Math.min(d.x, d.x + d.w), y: Math.min(d.y, d.y + d.h), w: Math.abs(d.w), h: Math.abs(d.h) });
+  // Cover and approve in one step: only this covered image is ever sent to ChatGPT.
+  const confirm = async () => {
+    const covered = await run('Covering patient details', () => agent.redact(job.id, page, boxes));
+    if (covered) await run('Approving', () => agent.approveReference(job.id, boxes.length ? 'boxes' : 'blank-sample'));
+  };
 
   return (
     <div className="redactor">
@@ -476,192 +416,153 @@ function Redactor({ job, run }: { job: Job; run: Run }) {
         )}
         <span className="grow" />
         {editing && <>
-          <span className="muted sm-text">{suggested && boxes.length ? `${boxes.length} covered · ${suggested} suggested` : boxes.length ? `${boxes.length} covered` : 'Drag to cover patient data'}</span>
+          <span className="muted sm-text">{boxes.length ? `${boxes.length} patient details covered · drag to cover more` : 'Drag over any patient details to cover them'}</span>
           <button className="icon-btn" disabled={!boxes.length} onClick={() => setBoxes((x) => x.slice(0, -1))} aria-label="Undo"><Icon name="undo" /></button>
         </>}
-        {approved && <Badge t="good"><Icon name="check" size={12} />Approved</Badge>}
+        {approved && <Badge t="good"><Icon name="check" size={12} />Patient details covered</Badge>}
       </div>
-      <div ref={area} className={`canvas ${editing ? 'draw' : ''}`}
-        onPointerDown={(e) => { if (!editing) return; (e.target as HTMLElement).setPointerCapture(e.pointerId); const p = pos(e); setDrag({ x: p.x, y: p.y, w: 0, h: 0 }); }}
-        onPointerMove={(e) => { if (drag) { const p = pos(e); setDrag({ ...drag, w: p.x - drag.x, h: p.y - drag.y }); } }}
-        onPointerUp={() => { if (!drag) return; const b = norm(drag); if (b.w > 0.005 && b.h > 0.005) setBoxes((x) => [...x, b]); setDrag(null); }}>
-        {img ? <img src={img} alt="Sample bill" draggable={false} /> : <div className="ph">Loading</div>}
-        {editing && [...boxes, ...(drag ? [norm(drag)] : [])].map((b, i) => <div key={i} className="cover" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />)}
+      <div className={`canvas ${editing ? 'draw' : ''}`}>
+        {/* Covers and drags are measured against the image itself (not the scrolling box), so they stay on the right spot. */}
+        <div ref={area} className="sheet"
+          onPointerDown={(e) => { if (!editing) return; (e.target as HTMLElement).setPointerCapture(e.pointerId); const p = pos(e); setDrag({ x: p.x, y: p.y, w: 0, h: 0 }); }}
+          onPointerMove={(e) => { if (drag) { const p = pos(e); setDrag({ ...drag, w: p.x - drag.x, h: p.y - drag.y }); } }}
+          onPointerUp={() => { if (!drag) return; const b = norm(drag); if (b.w > 0.005 && b.h > 0.005) setBoxes((x) => [...x, b]); setDrag(null); }}>
+          {img ? <img src={img} alt="Sample bill" draggable={false} /> : <div className="ph">Loading</div>}
+          {editing && [...boxes, ...(drag ? [norm(drag)] : [])].map((b, i) => <div key={i} className="cover" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />)}
+        </div>
       </div>
       <div className="toolbar foot">
-        {editing ? (
-          <><span className="grow" /><button className="btn primary" onClick={() => run('Covering', () => agent.redact(job.id, page, boxes))}>{boxes.length ? 'Apply cover' : 'Nothing to cover'}</button></>
-        ) : approved ? (
-          <><span className="muted sm-text">ChatGPT sees exactly this image</span><span className="grow" /><button className="btn ghost" onClick={() => run('Reopening', () => agent.redact(job.id, page, null))}>Edit</button></>
-        ) : (
-          <><Check checked={sure} onChange={setSure}>No patient data visible</Check><span className="grow" />
-            <button className="btn ghost" onClick={() => run('Reopening', () => agent.removeAsset(job.id, 'reference').then(() => agent.pickFile(job.id, 'reference')))}>Start over</button>
-            <button className="btn primary" disabled={!sure} onClick={() => run('Approving', () => agent.approveReference(job.id, job.events.slice(-3).some((e) => /with 0 redaction/.test(e.message)) ? 'blank-sample' : 'boxes'))}>Approve</button></>
-        )}
+        {editing
+          ? <><span className="muted sm-text">Only the covered image goes to ChatGPT</span><span className="grow" /><button className="btn primary" onClick={confirm}><Icon name="check" />Looks good · no patient details visible</button></>
+          : <><span className="muted sm-text">ChatGPT sees exactly this image</span><span className="grow" /><button className="link" onClick={() => run('Reopening', () => agent.redact(job.id, page, null))}>Edit covers</button></>}
       </div>
     </div>
   );
 }
 
-// ============================================================================ 3. Plan
+// ============================================================================ 3. Preview & save
 
 const nice = (k: string) => k.replace(/^(bill|patient|totals|receipt|info)\./, '').replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+type CheckRow = { fixture: string; id: string; status: string; message: string; exception?: string };
+const rank = (s: string) => ({ fail: 0, warn: 1, skip: 2, pass: 3 } as Record<string, number>)[s] ?? 4;
 
-function PlanStep({ job, run }: { job: Job; run: Run }) {
-  const p = job.plan!.plan as LayoutPlan;
+function PreviewStep({ job, run }: { job: Job; run: Run }) {
   const open = job.confirmationsNeeded.filter((c) => !job.confirmationsGiven.includes(c.path));
+  const needsMoney = job.state === 'NEEDS_INPUT' && !job.preview;
+  if (needsMoney) return <MoneyFields job={job} run={run} open={open} />;
+  if (!job.preview) {
+    return (
+      <Panel title="Preview & save" meta={targetMeta(job)}
+        footer={<><button className="btn ghost" onClick={() => run('Cancelling', () => agent.cancel(job.id))}>Cancel</button><span className="grow" />
+          <button className="btn primary" onClick={() => run('Printing test bills', () => (job.plan ? agent.buildPreview(job.id) : agent.plan(job.id)))}><Icon name="refresh" />Try again</button></>}>
+        <div className="empty">The preview is not ready. Press "Try again".</div>
+      </Panel>
+    );
+  }
+  return <PreviewAndSave job={job} run={run} />;
+}
+
+/** Shown only when ChatGPT's plan uses a money field that must be confirmed (spec: ambiguity needs the operator). */
+function MoneyFields({ job, run, open }: { job: Job; run: Run; open: Job['confirmationsNeeded'] }) {
+  const p = job.plan!.plan as LayoutPlan;
   const [checked, setChecked] = useState<string[]>([]);
   const [remembered, setRemembered] = useState<string[]>([]);
   useEffect(() => {
     call(agent.rememberedConfirmations(job.id)).then((r) => { setRemembered(r); setChecked(open.filter((c) => r.includes(c.field)).map((c) => c.path)); }).catch(() => {});
   }, [job.id, job.plan?.planHash]);
-  const needs = job.state === 'NEEDS_INPUT' && !job.preview;
   const all = open.every((c) => checked.includes(c.path));
-  const build = () => run(job.selfChecked || !job.reference ? 'Building template · printing 3 test bills' : 'Printing test bills · checking the match with the sample', () => agent.buildPreview(job.id));
-  const conf = ({ high: 'good', medium: 'warn', low: 'bad' } as const)[p.confidence];
-
+  const go = async () => {
+    const j = await run('Confirming', () => agent.confirm(job.id, open.map((c) => c.path)));
+    if (j?.state === 'PLAN_VALIDATED') await run('Printing test bills · checking the match', () => agent.buildPreview(job.id));
+  };
   return (
-    <Panel title="Plan" meta={<>{job.plan!.source === 'chatgpt' ? job.plan!.model : 'Offline sample'}<span className="sep">·</span><Badge t={conf}>{p.confidence} confidence</Badge></>}
-      footer={<>
-        <button className="btn ghost" onClick={() => run('Planning again', () => agent.plan(job.id))}><Icon name="refresh" />Plan again</button>
-        <span className="grow" />
-        {needs
-          ? <button className="btn primary" disabled={!all} onClick={async () => { const j = await run('Confirming', () => agent.confirm(job.id, open.map((c) => c.path))); if (j?.state === 'PLAN_VALIDATED') await build(); }}>Confirm & preview<Icon name="arrow" /></button>
-          : <button className="btn primary" onClick={build}>Build preview<Icon name="arrow" /></button>}
-      </>}>
-      <dl className="kv">
-        <div><dt>Paper</dt><dd>{p.paper ? `${p.paper.preset} · ${p.paper.orientation}` : 'Unchanged'}</dd></div>
-        <div><dt>Font</dt><dd>{p.theme ? `${p.theme.font} · ${p.theme.baseFontSizePx}px` : 'Unchanged'}</dd></div>
-        <div><dt>Header</dt><dd>{p.branding ? (p.branding.mode === 'letterhead' ? `Letterhead · ${p.branding.letterheadHeightMm ?? '–'} mm` : 'Chikitsa header') : 'Unchanged'}</dd></div>
-        <div><dt>Title</dt><dd>{p.documentTitle ?? '—'}</dd></div>
-        <div><dt>Signature</dt><dd>{p.signature ? (p.signature.include ? `${p.signature.leftLabel || '—'} / ${p.signature.rightLabel || '—'}` : 'None') : 'Unchanged'}</dd></div>
-        <div><dt>Footer</dt><dd>{p.footer ? [p.footer.printedBy && 'Printed by', p.footer.pageNumbers && 'Page no.'].filter(Boolean).join(' · ') || 'None' : 'Unchanged'}</dd></div>
-      </dl>
-
-      {p.information && <Section title={`Patient details · ${p.information.columns} columns`}><div className="tags">{p.information.fields.map((f) => <span key={f.field} className="tag">{f.label || nice(f.field)}</span>)}</div></Section>}
-      {p.table && (
-        <Section title="Charges table">
-          <div className="table-preview">{p.table.columns.map((c) => <span key={c.column}>{c.header || nice(c.column)}</span>)}</div>
-          <div className="tags">{p.table.totals.map((t) => <span key={t.total} className="tag strong">{t.label || nice(t.total)}</span>)}</div>
-        </Section>
-      )}
-      {p.unresolved.length > 0 && <div className="alert warn"><Icon name="alert" /><span><b>Not possible in Chikitsa:</b> {p.unresolved.map((u) => u.item).join(', ')}</span></div>}
-      {needs && p.questions.length > 0 && <div className="alert info"><Icon name="alert" /><span>{p.questions.map((q) => q.question).join(' · ')}</span></div>}
-      {needs && open.length > 0 && (
-        <Section title="Confirm money fields">
-          <div className="checklist">{open.map((c) => (
-            <Check key={c.path} checked={checked.includes(c.path)} onChange={(v) => setChecked((x) => (v ? [...x, c.path] : x.filter((y) => y !== c.path)))}>
-              <b>{nice(c.field)}</b><span className="muted"> — {c.meaning}</span>{remembered.includes(c.field) && <Badge t="muted">confirmed before</Badge>}
-            </Check>
-          ))}</div>
-        </Section>
-      )}
+    <Panel title="Confirm money fields" meta={targetMeta(job)}
+      footer={<><button className="btn ghost" onClick={() => run('Cancelling', () => agent.cancel(job.id))}>Cancel</button><span className="grow" />
+        <button className="btn primary" disabled={!all} onClick={go}>Confirm & preview<Icon name="arrow" /></button></>}>
+      {p.questions.length > 0 && <div className="alert info"><Icon name="alert" /><span>{p.questions.map((q) => q.question).join(' · ')}</span></div>}
+      <div className="checklist">{open.map((c) => (
+        <Check key={c.path} checked={checked.includes(c.path)} onChange={(v) => setChecked((x) => (v ? [...x, c.path] : x.filter((y) => y !== c.path)))}>
+          <b>{nice(c.field)}</b><span className="muted"> — {c.meaning}</span>{remembered.includes(c.field) && <Badge t="muted">confirmed before</Badge>}
+        </Check>
+      ))}</div>
     </Panel>
   );
 }
 
-// ============================================================================ 4. Preview
-
-type CheckRow = { fixture: string; id: string; status: string; message: string; exception?: string };
-const FIX = [{ v: 'A', l: 'Bill A' }, { v: 'B', l: 'Bill B' }, { v: 'LONG', l: 'Long bill' }];
-const rank = (s: string) => ({ fail: 0, warn: 1, skip: 2, pass: 3 } as Record<string, number>)[s] ?? 4;
-
-function PreviewStep({ job, run, goApprove }: { job: Job; run: Run; goApprove: () => void }) {
-  const [fx, setFx] = useState('A');
+function PreviewAndSave({ job, run }: { job: Job; run: Run }) {
   const [img, setImg] = useState<string | null>(null);
   const [refImg, setRefImg] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
-  const checks = (job.preview?.checks ?? []) as CheckRow[];
-  const sorted = useMemo(() => [...checks].sort((a, b) => rank(a.status) - rank(b.status)), [checks]);
-  const passed = checks.filter((c) => c.status === 'pass').length;
-  const issues = sorted.filter((c) => c.status !== 'pass');
+  const [v, setV] = useState<ApprovalView | null>(null);
+  const [ok, setOk] = useState(false);
+  const [liveOk, setLiveOk] = useState(false);
+  const preview = job.preview!;
+  const checks = (preview.checks ?? []) as CheckRow[];
+  const issues = useMemo(() => [...checks].filter((c) => c.status !== 'pass').sort((a, b) => rank(a.status) - rank(b.status)), [checks]);
+  const fails = checks.filter((c) => c.status === 'fail');
 
-  useEffect(() => { if (job.preview) call(agent.artifactImage(job.id, `${fx}-page1`)).then(setImg).catch(() => setImg(null)); }, [job.id, fx, job.preview?.hash]);
+  useEffect(() => { call(agent.artifactImage(job.id, 'A-page1')).then(setImg).catch(() => setImg(null)); }, [job.id, preview.hash]);
   useEffect(() => { if (job.reference?.sanitized) call(agent.artifactImage(job.id, 'reference')).then(setRefImg).catch(() => setRefImg(null)); }, [job.id, job.reference?.sanitized?.sha256]);
-
-  if (!job.preview) return <Panel title="Preview" footer={<><span className="grow" /><button className="btn primary" onClick={() => run('Building', () => agent.buildPreview(job.id))}>Build preview</button></>}><div className="empty">Not built yet</div></Panel>;
-
-  const toApproval = async () => { const v = await run('Preparing approval', () => agent.approval(job.id)); if (v) { await run('Opening', () => agent.job(job.id)); goApprove(); } };
+  // When the checks pass, the exact approval (what becomes active, what switches off) is shown right here.
+  useEffect(() => {
+    setV(null);
+    if (preview.passed) call(agent.approval(job.id)).then(setV).catch(() => setV(null));
+  }, [job.id, preview.hash, preview.passed, job.updatedAt]);
   const reasonList = Object.entries(reasons).filter(([, r]) => r.trim());
+  const live = v?.environment === 'production';
 
   return (
-    <Panel title="Preview" meta={<>Fake test data<span className="sep">·</span>{job.preview.source === 'local' ? 'Local print' : 'Chikitsa print'}</>}
+    <Panel title="Preview & save" meta={targetMeta(job)}
       footer={<>
-        <button className="btn ghost" onClick={() => run('Rebuilding', () => agent.buildPreview(job.id))}><Icon name="refresh" />Rebuild</button>
-        <button className="btn ghost" onClick={() => run('Opening', () => agent.openJobFolder(job.id))}><Icon name="folder" />Files</button>
+        <button className="btn ghost" onClick={() => run('Cancelling', () => agent.cancel(job.id))}>Cancel</button>
+        {!preview.passed && <button className="btn ghost" onClick={() => run('Printing again', () => agent.buildPreview(job.id))}><Icon name="refresh" />Try again</button>}
         <span className="grow" />
-        {!job.preview.passed && reasonList.length > 0 && <button className="btn outline" onClick={() => run('Saving', () => agent.acceptExceptions(job.id, reasonList.map(([k, reason]) => { const [fixture, ...id] = k.split('/'); return { fixture: fixture!, id: id.join('/'), reason }; })))}>Accept with reason</button>}
-        <button className="btn primary" disabled={!job.preview.passed} onClick={toApproval}>Continue<Icon name="arrow" /></button>
+        {!preview.passed && reasonList.length > 0 && <button className="btn outline" onClick={() => run('Saving', () => agent.acceptExceptions(job.id, reasonList.map(([k, reason]) => { const [fixture, ...id] = k.split('/'); return { fixture: fixture!, id: id.join('/'), reason }; })))}>Accept with reason</button>}
+        <button className={`btn primary dark${live ? ' live' : ''}`} disabled={!v || !ok || (live && !liveOk)} onClick={() => run('Saving once · verifying', () => agent.approveAndSave(job.id, v!.hash, live && liveOk))}><Icon name="check" />{live ? 'Save to live hospital' : 'Save to Chikitsa'}</button>
       </>}>
-      <div className={`score ${job.preview.passed ? 'good' : 'bad'}`}>
-        <Icon name={job.preview.passed ? 'check' : 'alert'} size={18} />
-        <b>{job.preview.passed ? 'All required checks passed' : `${checks.filter((c) => c.status === 'fail').length} check(s) failed`}</b>
-        <span className="grow" /><span>{passed}/{checks.length}</span>
+      <div className={`score ${preview.passed ? 'good' : 'bad'}`}>
+        <Icon name={preview.passed ? 'check' : 'alert'} size={18} />
+        <b>{preview.passed ? 'Ready to save · all checks passed' : `${fails.length} check(s) failed`}</b>
+        <span className="grow" /><span className="muted">Printed with fake test data</span>
       </div>
 
       <div className="compare">
-        <figure><figcaption>Sample</figcaption>{refImg ? <img src={refImg} alt="Sample" /> : <div className="ph">No sample</div>}</figure>
+        <figure><figcaption><span className="fig-dot sample" />Hospital's sample</figcaption>{refImg ? <img src={refImg} alt="Sample" /> : <div className="ph">No sample</div>}</figure>
         <figure>
-          <figcaption><Seg value={fx} onChange={setFx} options={FIX} /><span className="grow" /><button className="icon-btn" aria-label="Open PDF" title="Open PDF" onClick={() => run('Opening', () => agent.openArtifact(job.id, fx))}><Icon name="external" /></button></figcaption>
+          <figcaption><span className="fig-dot print" />Chikitsa print<span className="grow" /><button className="icon-btn" aria-label="Open PDF" title="Open PDF" onClick={() => run('Opening', () => agent.openArtifact(job.id, 'A'))}><Icon name="external" /></button></figcaption>
           {img ? <img src={img} alt="Preview" /> : <div className="ph">Loading</div>}
         </figure>
       </div>
 
       {(job.candidate?.unsupported.length ?? 0) > 0 && <div className="alert warn"><Icon name="alert" /><span><b>Not possible in Chikitsa:</b> {job.candidate!.unsupported.map((u) => u.split(':')[0]).join(', ')}</span></div>}
-
       {issues.length > 0 && (
         <ul className="checks">{issues.map((c) => {
           const key = `${c.fixture}/${c.id}`;
           const acceptable = c.status === 'fail' && !/^rows:|no-raw-values|dynamic-values|page-size/.test(c.id);
           return (
             <li key={key}><i className={`dot ${c.status === 'fail' ? 'bad' : 'warn'}`} />
-              <span className="ck"><span>{c.message}</span><small>{FIX.find((f) => f.v === c.fixture)?.l ?? c.fixture}{c.exception ? ` · accepted: ${c.exception}` : ''}</small></span>
+              <span className="ck"><span>{c.message}</span>{c.exception && <small>accepted: {c.exception}</small>}</span>
               {acceptable && <input className="sm" placeholder="Reason to accept" value={reasons[key] ?? ''} onChange={(e) => setReasons({ ...reasons, [key]: e.target.value })} />}
             </li>
           );
         })}</ul>
       )}
-      <details className="more"><summary>All {checks.length} checks</summary>
-        <ul className="checks">{sorted.map((c, i) => <li key={i}><i className={`dot ${c.status === 'pass' ? 'good' : c.status === 'fail' ? 'bad' : 'warn'}`} /><span className="ck"><span>{c.message}</span><small>{FIX.find((f) => f.v === c.fixture)?.l ?? c.fixture}</small></span></li>)}</ul>
-      </details>
+
+      {v && <Section title="Before you save" hint="What happens in Chikitsa when you save">
+        {live && <div className="alert bad live-banner"><Icon name="alert" /><span><b>Live hospital · {v.facilityName}</b> — after saving, real bills print with this template.</span></div>}
+        <ul className="facts">
+          <li><Icon name="check" /><span>Becomes the <b>active</b> template{v.billType ? <> for <b>{v.billType}</b> bills</> : ''}</span></li>
+          {v.willDeactivate.length > 0 && <li className="warn"><Icon name="alert" /><span>Switches off <b>{v.willDeactivate.map((r) => r.name).join(', ')}</b></span></li>}
+          <li><Icon name="rotate" /><span>Previous version backed up · roll back any time</span></li>
+        </ul>
+        <div className="confirm-box"><Check checked={ok} onChange={setOk}>I checked the preview. Save this template.</Check></div>
+        {live && <div className="confirm-box live"><Check checked={liveOk} onChange={setLiveOk}>This is the live hospital. Real bills will print with this template.</Check></div>}
+      </Section>}
     </Panel>
   );
 }
 
-// ============================================================================ 5. Approve
-
-function ApproveStep({ job, run }: { job: Job; run: Run }) {
-  const [v, setV] = useState<ApprovalView | null>(null);
-  const [ok, setOk] = useState(false);
-  const [liveOk, setLiveOk] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { call(agent.approval(job.id)).then(setV).catch((e) => setErr(e.message)); }, [job.id, job.updatedAt]);
-  if (err) return <Panel title="Approve"><div className="alert bad"><Icon name="alert" /><span>{err}</span></div></Panel>;
-  if (!v) return <Panel title="Approve"><div className="empty">Loading</div></Panel>;
-
-  return (
-    <Panel title="Approve" meta={targetMeta(job)}
-      footer={<>
-        <button className="btn ghost" onClick={() => run('Cancelling', () => agent.cancel(job.id))}>Cancel</button>
-        <span className="grow" />
-        <button className={`btn primary dark${v.environment === 'production' ? ' live' : ''}`} disabled={!ok || (v.environment === 'production' && !liveOk)} onClick={() => run('Saving once · verifying', () => agent.approveAndSave(job.id, v.hash, v.environment === 'production' && liveOk))}><Icon name="check" />{v.environment === 'production' ? 'Save to live hospital' : 'Save to Chikitsa'}</button>
-      </>}>
-      {v.environment === 'production' && <div className="alert bad live-banner"><Icon name="alert" /><span><b>Live hospital · {v.facilityName}</b> — after saving, real bills print with this template.</span></div>}
-      <ul className="facts">
-        <li><Icon name="check" /><span>Becomes the <b>active</b> template{v.billType ? <> for <b>{v.billType}</b> bills</> : ''}</span></li>
-        {v.willDeactivate.length > 0 && <li className="warn"><Icon name="alert" /><span>Switches off <b>{v.willDeactivate.map((r) => r.name).join(', ')}</b></span></li>}
-        {v.before && <li><Icon name="rotate" /><span>Previous version backed up · rollback available</span></li>}
-        <li><Icon name="eye" /><span>Saved once, then read back and re-printed</span></li>
-      </ul>
-      <Section title="Changes"><div className="tags">{v.operations.map((o, i) => <span key={i} className="tag">{o.op.replace(/^set/, '').replace(/^add/, '+ ').replace(/([a-z])([A-Z])/g, '$1 $2')}</span>)}</div></Section>
-      {v.unsupported.length > 0 && <div className="alert warn"><Icon name="alert" /><span><b>Not printed:</b> {(v.unsupported as string[]).map((u) => u.split(':')[0]).join(', ')}</span></div>}
-      <div className="confirm-box"><Check checked={ok} onChange={setOk}>I checked the preview. Publish this template.</Check></div>
-      {v.environment === 'production' && <div className="confirm-box live"><Check checked={liveOk} onChange={setLiveOk}>This is the live hospital. Real bills will print with this template (rollback stays available).</Check></div>}
-    </Panel>
-  );
-}
-
-// ============================================================================ 6. Saved
+// ============================================================================ 4. Done
 
 function DoneStep({ job, run, onNew }: { job: Job; run: Run; onNew: () => void }) {
   const [sure, setSure] = useState(false);
@@ -679,14 +580,9 @@ function DoneStep({ job, run, onNew }: { job: Job; run: Run; onNew: () => void }
   const fails = checks.filter((c) => c.status !== 'pass');
   return (
     <Panel title={job.target.name} meta={targetMeta(job)}
-      footer={<>
-        <button className="btn ghost" onClick={() => run('Opening', () => agent.openJobFolder(job.id))}><Icon name="folder" />Files</button>
-        <span className="grow" />
-        <button className="btn primary" onClick={onNew}><Icon name="plus" />New template</button>
-      </>}>
-      <div className={`result ${t}`}><span className="result-icon"><Icon name={icon} size={22} /></span><div><h2>{title}</h2><p>{sub}</p></div>
-        {checks.length > 0 && <span className="result-count">{checks.length - fails.length}/{checks.length} checks</span>}</div>
-      {fails.length > 0 && <ul className="checks">{fails.map((c, i) => <li key={i}><i className="dot bad" /><span className="ck"><span>{c.message}</span><small>{c.id}</small></span></li>)}</ul>}
+      footer={<><span className="grow" /><button className="btn primary" onClick={onNew}><Icon name="plus" />New template</button></>}>
+      <div className={`result ${t}`}><span className="result-icon"><Icon name={icon} size={22} /></span><div><h2>{title}</h2><p>{sub}</p></div></div>
+      {fails.length > 0 && <ul className="checks">{fails.map((c, i) => <li key={i}><i className="dot bad" /><span className="ck"><span>{c.message}</span></span></li>)}</ul>}
       {canRollback && (
         <div className="rollback">
           <Check checked={sure} onChange={setSure}>Restore the previous version</Check>

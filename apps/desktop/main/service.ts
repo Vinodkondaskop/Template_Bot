@@ -398,6 +398,30 @@ export class AgentService {
     return { paper: first ? detectPaper(first.widthMm, first.heightMm) : null, covers: current ? suggestCovers(current) : [], headerMm: first ? detectHeaderMm(first) : null };
   }
 
+  /**
+   * Everything the header needs, from the facility's own Chikitsa record, so the operator types nothing:
+   * name and address, the facility logo (left) and a still-valid accreditation logo such as NABH (right).
+   * Header height is measured from the sample. Without Chikitsa details, Chikitsa's own header is used.
+   */
+  async autoDetails(id: string, paper: { preset: string; orientation: string }) {
+    let job = await this.store.load(id);
+    let p: Awaited<ReturnType<JobRunner['facilityProfile']>> | null = null;
+    try { p = await (await this.#runner(job)).facilityProfile(job); } catch { p = null; }
+    if (!p?.name) {
+      return this.setDetails(id, { instruction: '', identity: null, letterhead: null, paper, headerFromSample: false });
+    }
+    if (p.logo && !job.assets.some((a) => a.role === 'logo-left')) job = await this.useChikitsaLogo(id, 'facility', 'logo-left');
+    const valid = p.accreditations.findIndex((a) => a.logo && !(a.validTill && Date.parse(a.validTill) < Date.now()));
+    if (valid >= 0 && !job.assets.some((a) => a.role === 'logo-right')) job = await this.useChikitsaLogo(id, valid, 'logo-right');
+    const info = await this.sampleInfo(id, 0).catch(() => null);
+    return this.setDetails(id, {
+      instruction: '', paper, headerFromSample: false,
+      identity: { name: p.name, lines: [...p.addressLines, ...(p.contactLine ? [p.contactLine] : [])].slice(0, 4) },
+      // The logos are the facility's own, stored in Chikitsa; the operator still sees them in the preview before saving.
+      letterhead: { heightMm: info?.headerMm ?? 26, logoUseConfirmed: true },
+    });
+  }
+
   /** Money/clinical fields this operator already confirmed for this facility (pre-ticked, still shown). */
   async rememberedConfirmations(id: string) {
     const job = await this.store.load(id);
